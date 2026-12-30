@@ -1,4 +1,5 @@
 import { Document, Page, Text, View, StyleSheet } from '@react-pdf/renderer';
+import { groupLinesBySection, UNASSIGNED_SECTION_TITLE } from '@/lib/billing/section-lines';
 import type { ClientInvoiceDTO } from '@/lib/data/dto/client-billing.dto';
 import type { Invoice, Organization } from '@/lib/data/interfaces';
 import { legalService } from '@/lib/services/legal.service';
@@ -91,7 +92,7 @@ export async function InvoicePDF({ invoice, organization, client, site }: Invoic
   );
 
   const sections = invoice.sections || [];
-  const lines = invoice.lines || [];
+  const lines: NonNullable<InvoicePDFProps['invoice']['lines']>[number][] = invoice.lines || [];
 
   const invoiceTypeTitle =
     invoice.invoiceSubtype === 'deposit'
@@ -188,12 +189,11 @@ export async function InvoicePDF({ invoice, organization, client, site }: Invoic
           </View>
 
           {sections.length > 0 ? (
-            sections.map((section) => {
-              const sectionLines = lines.filter((l) => l.sectionId === section.id);
+            groupLinesBySection(sections, lines).map(({ key, section, lines: sectionLines }) => {
               return (
-                <View key={section.id}>
+                <View key={key}>
                   <View style={styles.sectionHeader}>
-                    <Text style={styles.sectionTitle}>{section.title}</Text>
+                    <Text style={styles.sectionTitle}>{section ? section.title : UNASSIGNED_SECTION_TITLE}</Text>
                   </View>
                   {sectionLines.map((line, idx) => {
                     const discount = line.discountRate || 0;

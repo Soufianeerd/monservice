@@ -3,6 +3,7 @@ import type { Invoice, Organization } from '@/lib/data/interfaces';
 import { legalService } from '@/lib/services/legal.service';
 import { issuerFooterLine, issuerLegalLines, issuerPostalLine } from '@/lib/legal/issuer';
 import { calculateDocumentTotals } from '@/lib/services/billing-calculator';
+import { groupLinesBySection, UNASSIGNED_SECTION_TITLE } from '@/lib/billing/section-lines';
 
 const styles = StyleSheet.create({
   page: { padding: 36, fontSize: 9, fontFamily: 'Helvetica', color: '#1f2937' },
@@ -95,7 +96,7 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
   );
 
   const sections = quote.sections || [];
-  const lines = quote.lines || [];
+  const lines: NonNullable<QuotePDFProps['quote']['lines']>[number][] = quote.lines || [];
 
   return (
     <Document>
@@ -183,20 +184,19 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
 
           {/* Group by section if present */}
           {sections.length > 0 ? (
-            sections
-              .filter((s) => s.isSelected)
-              .map((section) => {
-                const sectionLines = lines.filter((l) => l.sectionId === section.id);
+            groupLinesBySection(sections, lines)
+              .filter(({ section }) => !section || section.isSelected)
+              .map(({ key, section, lines: sectionLines }) => {
                 const sectionKindLabel =
-                  section.kind === 'lot' ? 'Lot' : section.kind === 'tranche' ? 'Tranche' : 'Section';
+                  section?.kind === 'lot' ? 'Lot' : section?.kind === 'tranche' ? 'Tranche' : 'Section';
 
                 return (
-                  <View key={section.id}>
+                  <View key={key}>
                     <View style={styles.sectionHeader}>
                       <Text style={styles.sectionTitle}>
-                        {sectionKindLabel} : {section.title}
+                        {section ? `${sectionKindLabel} : ${section.title}` : UNASSIGNED_SECTION_TITLE}
                       </Text>
-                      {section.isOptional && (
+                      {section?.isOptional && (
                         <Text style={{ fontSize: 8, color: '#4338ca' }}>(Option retenue)</Text>
                       )}
                     </View>

@@ -141,6 +141,11 @@ test.describe('Field Service Quote-to-Cash & Lead-to-Cash E2E (Session 18 & 18B)
 
       const linesInDb = await sql`SELECT * FROM invoice_lines WHERE invoice_id = ${quoteId}`;
       expect(linesInDb.length).toBeGreaterThanOrEqual(3);
+      // Every line of this quote was entered inside a lot: the link must be stored,
+      // otherwise the record and the customer PDF show lots without their lines.
+      const sectionIds = new Set(sectionsInDb.map((section) => section.id));
+      expect(linesInDb.every((line) => sectionIds.has(line.section_id))).toBe(true);
+      await expect(page.getByRole('cell', { name: 'Tuyauterie cuivre sanitaire DN20' })).toBeVisible();
 
       // 4b. Edit the draft in the same quote form: lots, units and rates survive.
       await page.click('[data-testid="edit-quote-button"]');

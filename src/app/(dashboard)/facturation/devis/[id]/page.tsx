@@ -2,7 +2,7 @@
 import { askConfirm } from '@/components/ui/ConfirmDialog';
 import { toast } from 'react-hot-toast';
 
-import { useState, useEffect, use } from 'react';
+import { Fragment, useState, useEffect, use } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthContext';
 import Link from 'next/link';
@@ -35,6 +35,7 @@ import {
   createWorkOrderFromQuoteAction,
 } from '@/app/actions/quote.actions';
 import { getByIdAction } from '@/app/actions/organization.actions';
+import { groupLinesBySection, UNASSIGNED_SECTION_TITLE } from '@/lib/billing/section-lines';
 import { sendDocumentByEmailAction } from '@/app/actions/email.actions';
 import type { Invoice } from '@/lib/data/interfaces';
 import { QUOTE_DECISION_METHODS, QUOTE_DECISION_METHOD_LABELS, type QuoteDecisionMethod } from '@/lib/validation/billing.schemas';
@@ -583,13 +584,12 @@ export default function ProfessionalQuoteDetailPage({
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {quote.sections && quote.sections.length > 0 ? (
-                  quote.sections.map((sec) => {
-                    const secLines = (quote.lines || []).filter((l) => l.sectionId === sec.id);
+                  groupLinesBySection(quote.sections, quote.lines || []).map(({ key, section: sec, lines: secLines }) => {
                     return (
-                      <tbody key={sec.id} className="divide-y divide-gray-100">
+                      <Fragment key={key}>
                         <tr className="bg-indigo-50/60 font-semibold text-indigo-900">
                           <td colSpan={9} className="px-3 py-2 text-xs uppercase tracking-wide">
-                            {sec.kind} : {sec.title}
+                            {sec ? `${sec.kind} : ${sec.title}` : UNASSIGNED_SECTION_TITLE}
                           </td>
                         </tr>
                         {secLines.map((line, idx) => {
@@ -622,7 +622,7 @@ export default function ProfessionalQuoteDetailPage({
                             </tr>
                           );
                         })}
-                      </tbody>
+                      </Fragment>
                     );
                   })
                 ) : (

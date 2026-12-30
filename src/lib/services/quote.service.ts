@@ -175,11 +175,13 @@ export const quoteService = {
 
       // 7. Insertion des sections
       const sectionIdMap = new Map<string, string>();
+      const sectionIdsByIndex: string[] = [];
       if (validated.sections && validated.sections.length > 0) {
         for (let i = 0; i < validated.sections.length; i++) {
           const s = validated.sections[i];
           const newSectionId = generateId();
           if (s.id) sectionIdMap.set(s.id, newSectionId);
+          sectionIdsByIndex.push(newSectionId);
 
           const parentId = s.parentSectionId ? sectionIdMap.get(s.parentSectionId) || null : null;
 
@@ -203,7 +205,15 @@ export const quoteService = {
       for (let i = 0; i < totals.lines.length; i++) {
         const l = totals.lines[i];
         const lineId = generateId();
-        const mappedSectionId = l.sectionId ? (sectionIdMap.get(l.sectionId) || l.sectionId) : null;
+        // Le contrat accepte l'identifiant du lot ou sa position ; un rattachement
+        // introuvable est refusé, jamais enregistré en silence comme « hors lot ».
+        const sectionIndex = validated.lines[i].sectionIndex;
+        let mappedSectionId: string | null = null;
+        if (l.sectionId) mappedSectionId = sectionIdMap.get(l.sectionId) ?? null;
+        else if (sectionIndex !== undefined) mappedSectionId = sectionIdsByIndex[sectionIndex] ?? null;
+        if (!mappedSectionId && (l.sectionId || sectionIndex !== undefined)) {
+          throw new AppError('Une ligne est rattachée à un lot introuvable', 400, 'INVALID_SECTION');
+        }
 
         await tx.insert(invoiceLines).values({
           id: lineId,

@@ -4,7 +4,7 @@ import { toast } from 'react-hot-toast';
 import { useUnsavedChanges } from '@/hooks/useUnsavedChanges';
 import { announceGuideSaved } from '@/components/onboarding/definitions/workflows';
 
-import { useState, useEffect, useMemo, use } from 'react';
+import { useState, useEffect, useId, useMemo, use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/auth/AuthContext';
 import { useWorkspace } from '@/hooks/useWorkspace';
@@ -29,6 +29,7 @@ import { useBillingRecipients } from '@/hooks/useBillingRecipients';
 import * as dealActions from '@/app/actions/deal.actions';
 import { listFieldServiceSitesAction } from '@/app/actions/field-service-operations.actions';
 import { createQuoteAction, updateDraftQuoteAction } from '@/app/actions/quote.actions';
+import { linesOutsideSections } from '@/lib/billing/section-lines';
 import { findByIdAction as findInvoiceByIdAction } from '@/app/actions/invoice.actions';
 import { calculateDocumentTotals } from '@/lib/services/billing-calculator';
 import type { Deal, InvoiceLineType, InvoiceUnitCode } from '@/lib/data/interfaces';
@@ -316,6 +317,8 @@ export default function NewQuotePage() {
     setLines(lines.filter((l) => l.id !== lineId));
   };
 
+  const outsideLines = linesOutsideSections(sections, lines);
+
   // Submit Handler
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -341,7 +344,9 @@ export default function NewQuotePage() {
         depositMode,
         depositRate: depositMode === 'percentage' ? depositRate : undefined,
         depositFixedAmount: depositMode === 'fixed' ? depositFixedAmount : undefined,
+        // L'identifiant du brouillon relie chaque ligne à son lot côté serveur.
         sections: sections.map((s, idx) => ({
+          id: s.id,
           kind: s.kind,
           title: s.title,
           description: s.description,
@@ -350,7 +355,7 @@ export default function NewQuotePage() {
           isSelected: s.isSelected,
         })),
         lines: lines.map((l, idx) => ({
-          sectionIndex: l.sectionId ? sections.findIndex((s) => s.id === l.sectionId) : undefined,
+          sectionId: l.sectionId ?? null,
           lineType: l.lineType,
           description: l.description.trim() || 'Ligne de prestation',
           quantity: Number(l.quantity) || 1,
@@ -374,12 +379,8 @@ export default function NewQuotePage() {
           depositMode: payload.depositMode,
           depositRate: payload.depositRate ?? null,
           depositFixedAmount: payload.depositFixedAmount ?? null,
-          sections: sections.map((s, idx) => ({ ...payload.sections[idx], id: s.id })),
-          lines: lines.map((l, idx) => ({
-            ...payload.lines[idx],
-            sectionIndex: undefined,
-            sectionId: l.sectionId ?? null,
-          })),
+          sections: payload.sections,
+          lines: payload.lines,
         });
         markSaved();
         announceGuideSaved('Le devis est enregistré.');
@@ -683,6 +684,24 @@ export default function NewQuotePage() {
           </Card>
         )}
 
+        {/* Les lignes sans lot comptent dans le total : elles doivent rester visibles. */}
+        {sections.length > 0 && outsideLines.length > 0 && (
+          <Card>
+            <CardBody className="p-4 space-y-3">
+              <h3 data-testid="lines-outside-sections" className="font-semibold text-gray-800 text-sm">Lignes hors lot</h3>
+              {outsideLines.map((line) => (
+                <LineRow
+                  key={line.id}
+                  line={line}
+                  advancedMode={advancedMode}
+                  onUpdate={(updates) => updateLine(line.id, updates)}
+                  onDelete={() => removeLine(line.id)}
+                />
+              ))}
+            </CardBody>
+          </Card>
+        )}
+
         {sections.length > 0 && (
           <div className="flex justify-start">
             <button
@@ -851,6 +870,8 @@ function LineRow({
   onUpdate: (updates: Partial<LineDraft>) => void;
   onDelete: () => void;
 }) {
+  // Une étiquette par ligne : des identifiants fixes renvoyaient tous à la première.
+  const fieldId = useId();
   const gross = line.quantity * line.unitPrice;
   const net = gross * (1 - (line.discountRate || 0) / 100);
   const cost = typeof line.unitCost === 'number' ? line.quantity * line.unitCost : null;
@@ -900,8 +921,8 @@ function LineRow({
       {/* Numbers row (Métrés, Price, Discount, VAT, Margin) */}
       <div className="grid grid-cols-2 sm:grid-cols-6 lg:grid-cols-7 gap-2 items-center text-xs">
         <div>
-          <label htmlFor="fld-241ee875" className="block text-[10px] text-gray-500 uppercase">Qté</label>
-          <input id="fld-241ee875"
+          <label htmlFor={`${fieldId}-241ee875`} className="block text-[10px] text-gray-500 uppercase">Qté</label>
+          <input id={`${fieldId}-241ee875`}
             data-testid="line-quantity-input"
             type="number"
             step="0.001"
@@ -913,8 +934,8 @@ function LineRow({
         </div>
 
         <div>
-          <label htmlFor="fld-f5cc8b03" className="block text-[10px] text-gray-500 uppercase">Unité</label>
-          <select id="fld-f5cc8b03"
+          <label htmlFor={`${fieldId}-f5cc8b03`} className="block text-[10px] text-gray-500 uppercase">Unité</label>
+          <select id={`${fieldId}-f5cc8b03`}
             data-testid="line-unit-select"
             value={line.unitCode}
             onChange={(e) => onUpdate({ unitCode: e.target.value as InvoiceUnitCode })}
@@ -929,8 +950,8 @@ function LineRow({
         </div>
 
         <div>
-          <label htmlFor="fld-8c930139" className="block text-[10px] text-gray-500 uppercase">Prix Vente HT</label>
-          <input id="fld-8c930139"
+          <label htmlFor={`${fieldId}-8c930139`} className="block text-[10px] text-gray-500 uppercase">Prix Vente HT</label>
+          <input id={`${fieldId}-8c930139`}
             data-testid="line-price-input"
             type="number"
             step="0.01"
@@ -943,8 +964,8 @@ function LineRow({
 
         {advancedMode && (
           <div>
-            <label htmlFor="fld-bcd89f8a" className="block text-[10px] text-gray-500 uppercase">Prix Achat HT</label>
-            <input id="fld-bcd89f8a"
+            <label htmlFor={`${fieldId}-bcd89f8a`} className="block text-[10px] text-gray-500 uppercase">Prix Achat HT</label>
+            <input id={`${fieldId}-bcd89f8a`}
               type="number"
               step="0.01"
               min="0"
@@ -961,8 +982,8 @@ function LineRow({
         )}
 
         <div>
-          <label htmlFor="fld-7936ed13" className="block text-[10px] text-gray-500 uppercase">Remise (%)</label>
-          <input id="fld-7936ed13"
+          <label htmlFor={`${fieldId}-7936ed13`} className="block text-[10px] text-gray-500 uppercase">Remise (%)</label>
+          <input id={`${fieldId}-7936ed13`}
             data-testid="line-discount-input"
             type="number"
             step="0.1"
@@ -975,8 +996,8 @@ function LineRow({
         </div>
 
         <div>
-          <label htmlFor="fld-5241fde0" className="block text-[10px] text-gray-500 uppercase">TVA (%)</label>
-          <select id="fld-5241fde0"
+          <label htmlFor={`${fieldId}-5241fde0`} className="block text-[10px] text-gray-500 uppercase">TVA (%)</label>
+          <select id={`${fieldId}-5241fde0`}
             data-testid="line-tax-select"
             value={line.taxRate}
             onChange={(e) => onUpdate({ taxRate: Number(e.target.value) || 0 })}
