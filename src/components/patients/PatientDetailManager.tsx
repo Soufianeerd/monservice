@@ -26,6 +26,8 @@ import {
   PatientProfileDTO 
 } from '@/lib/patients/types';
 import { setPatientActiveAction } from '@/app/actions/patient-registry.actions';
+import type { SessionPackageDTO } from '@/lib/packages/types';
+import SessionPackagesSection from './SessionPackagesSection';
 import PatientForm from './PatientForm';
 import RepresentativeManager from './RepresentativeManager';
 import PatientPortalAndBillingSection from './PatientPortalAndBillingSection';
@@ -34,12 +36,14 @@ interface PatientDetailManagerProps {
   initialDetail: PatientDetailDTO;
   allRepresentatives: PatientRepresentativeDTO[];
   canAccessClinical?: boolean;
+  packages?: SessionPackageDTO[];
 }
 
 export default function PatientDetailManager({
   initialDetail,
   allRepresentatives,
   canAccessClinical = false,
+  packages = [],
 }: PatientDetailManagerProps) {
   const t = useCareVocabulary();
   // Bien-être : fiche client simple (pas d'état civil, pas de représentants légaux).
@@ -338,6 +342,8 @@ export default function PatientDetailManager({
               onUpdate={() => router.refresh()}
             />
           </div>}
+
+          <SessionPackagesSection patientId={patient.id} packages={packages} canManage={canAccessClinical && patient.isActive} />
 
           {/* Session 14 : Patient Portal, Questionnaires & Billing Bridge */}
           <PatientPortalAndBillingSection

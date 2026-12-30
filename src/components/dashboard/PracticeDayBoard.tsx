@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
-import { markAppointmentNoShowAction } from '@/app/actions/scheduling.actions';
+import { markSessionAbsentAction } from '@/app/actions/practice-day.actions';
 import { askConfirm } from '@/components/ui/ConfirmDialog';
 import { useCareVocabulary } from '@/hooks/useCareVocabulary';
+import { remainingLabel } from '@/lib/packages/types';
 import type { PracticeDay, PracticeDaySession } from '@/lib/practice-day/types';
 import { CloseSessionDialog } from './CloseSessionDialog';
 
@@ -14,10 +15,10 @@ const button = 'inline-flex min-h-11 items-center justify-center rounded-md px-4
 
 function Status({ session }: { session: PracticeDaySession }) {
   const t = useCareVocabulary();
-  if (session.state === 'no_show') return <span className="text-sm font-medium text-amber-800">{t('Patient absent')}</span>;
+  if (session.state === 'no_show') return <span className="text-sm font-medium text-amber-800">{t('Patient absent')}{session.countedInPackage ? ', séance décomptée' : ''}</span>;
   if (session.state !== 'done') return null;
-  const missing = session.mine ? [session.note === 'none' && 'note à écrire', session.note === 'draft' && 'note à terminer', !session.invoice && 'pas de facture'].filter(Boolean) : [];
-  return <span className="text-sm text-gray-600"><span className="font-medium text-emerald-800">Terminée</span>{session.invoice && `, ${session.invoice.paid ? 'réglée' : 'à encaisser'}`}{missing.length > 0 && `, ${missing.join(', ')}`}</span>;
+  const missing = session.mine ? [session.note === 'none' && 'note à écrire', session.note === 'draft' && 'note à terminer', !session.invoice && !session.countedInPackage && 'pas de facture'].filter(Boolean) : [];
+  return <span className="text-sm text-gray-600"><span className="font-medium text-emerald-800">Terminée</span>{session.countedInPackage && ', forfait'}{session.invoice && `, ${session.invoice.paid ? 'réglée' : 'à encaisser'}`}{missing.length > 0 && `, ${missing.join(', ')}`}</span>;
 }
 
 /** Séances du jour et séances oubliées, avec leur clôture sans changer d'écran. */
@@ -30,19 +31,16 @@ export default function PracticeDayBoard({ day }: { day: PracticeDay }) {
 
   async function markAbsent(session: PracticeDaySession) {
     if (!await askConfirm(t(`${session.patientName} n’est pas venu ? Cette séance ne pourra plus être terminée.`), { title: 'Marquer absent', confirmLabel: 'Marquer absent' })) return;
+    const packageId = session.package && await askConfirm(`Forfait « ${session.package.label} », ${remainingLabel(session.package.remaining, session.package.total)}. Décompter cette séance manquée ?`, { title: 'Décompter du forfait ?', confirmLabel: 'Décompter', cancelLabel: 'Ne pas décompter' }) ? session.package.id : null;
     startTransition(async () => {
-      try {
-        await markAppointmentNoShowAction(session.id);
-        setMessage({ text: 'Absence enregistrée.', error: false });
-      } catch {
-        setMessage({ text: 'L’absence n’a pas pu être enregistrée. Actualisez la page puis réessayez.', error: true });
-      }
+      const result = await markSessionAbsentAction({ appointmentId: session.id, packageId }).catch(() => ({ ok: false as const, error: 'Connexion interrompue. Actualisez la page.' }));
+      setMessage(result.ok ? { text: packageId ? 'Absence enregistrée, séance décomptée.' : 'Absence enregistrée.', error: false } : { text: result.error, error: true });
       router.refresh();
     });
   }
 
   const row = (session: PracticeDaySession, withDate: boolean) => {
-    const canComplete = session.mine && session.state === 'done' && (session.note === 'none' || !session.invoice);
+    const canComplete = session.mine && session.state === 'done' && (session.note === 'none' || (!session.invoice && !session.countedInPackage));
     return (
       <li key={session.id} data-testid="day-session" data-state={session.state} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center">
         <p className="w-28 shrink-0 font-medium tabular-nums text-gray-900">

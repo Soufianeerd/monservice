@@ -3,6 +3,7 @@ import { requireProfessional } from '@/lib/auth/session';
 import { resolveWorkspace } from '@/lib/workspaces';
 import { patientRegistryService } from '@/lib/services/patient-registry.service';
 import { findActiveClinicalPractitioner } from '@/lib/clinical/auth';
+import { listPatientPackages } from '@/lib/services/session-package.service';
 import { notFound } from 'next/navigation';
 import PatientDetailManager from '@/components/patients/PatientDetailManager';
 
@@ -41,6 +42,8 @@ export default async function PatientDetailPage(props: PatientDetailPageProps) {
 
   const allRepresentatives = await patientRegistryService.listRepresentatives(organization.id);
 
+  const packages = await listPatientPackages(organization.id, patientId);
+
   let canAccessClinical = false;
   if (workspace.capabilities.includes('clinicalRecords') && workspace.capabilities.includes('careEpisodes')) {
     const practitionerId = await findActiveClinicalPractitioner(organization.id, context.userId);
@@ -52,6 +55,7 @@ export default async function PatientDetailPage(props: PatientDetailPageProps) {
       initialDetail={detail}
       allRepresentatives={allRepresentatives}
       canAccessClinical={canAccessClinical}
+      packages={packages}
     />
   );
 }

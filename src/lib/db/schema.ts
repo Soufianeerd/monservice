@@ -17,6 +17,7 @@ import {
   foreignKey,
   primaryKey,
   unique,
+  type PgTableExtraConfigValue,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 import type { ClinicalFormTemplateSchema, ClinicalFormAnswers } from '@/lib/clinical/types';
@@ -1119,15 +1120,18 @@ export const appointments = sqliteTable('appointments', {
   noShowAt: timestamp('no_show_at', { withTimezone: true }),
   // Séances répétées (0029) : même identifiant pour toute la série.
   seriesId: text('series_id'),
+  // Forfait décompté par cette séance (0030).
+  packageId: text('package_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
+}, (t): PgTableExtraConfigValue[] => [
   index('appointments_organization_start_idx').on(t.organizationId, t.startsAt),
   index('appointments_practitioner_start_idx').on(t.organizationId, t.practitionerId, t.startsAt),
   index('appointments_patient_start_idx').on(t.organizationId, t.patientId, t.startsAt),
   index('appointments_location_start_idx').on(t.organizationId, t.locationId, t.startsAt),
   index('appointments_room_start_idx').on(t.organizationId, t.roomId, t.startsAt),
   index('appointments_series_idx').on(t.organizationId, t.seriesId, t.startsAt).where(sql`series_id IS NOT NULL`),
+  index('appointments_package_idx').on(t.organizationId, t.packageId).where(sql`package_id IS NOT NULL`),
   uniqueIndex('appointments_org_id_unique').on(t.id, t.organizationId),
   uniqueIndex('appointments_id_org_patient_practitioner_unique').on(t.id, t.organizationId, t.patientId, t.practitionerId),
   check('appointments_status_check', sql`${t.status} IN ('scheduled', 'cancelled', 'no_show')`),
@@ -1141,6 +1145,11 @@ export const appointments = sqliteTable('appointments', {
     columns: [t.patientId, t.organizationId],
     foreignColumns: [patientProfiles.id, patientProfiles.organizationId],
     name: 'appointments_patient_fk'
+  }),
+  foreignKey({
+    columns: [t.packageId, t.organizationId, t.patientId],
+    foreignColumns: [sessionPackages.id, sessionPackages.organizationId, sessionPackages.patientId],
+    name: 'appointments_package_fk'
   }),
   foreignKey({
     columns: [t.practitionerId, t.organizationId],
@@ -1628,6 +1637,37 @@ export const patientBillingLinks = sqliteTable('patient_billing_links', {
     foreignColumns: [clients.id, clients.organizationId],
     name: 'patient_billing_links_client_fk'
   })
+]);
+
+// Forfaits et carnets de séances (0030). Le nombre utilisé se compte sur les rendez-vous.
+export const sessionPackages = sqliteTable('session_packages', {
+  id: text('id').primaryKey(),
+  organizationId: text('organization_id').notNull().references(() => organizations.id),
+  patientId: text('patient_id').notNull(),
+  label: text('label').notNull(),
+  totalSessions: integer('total_sessions').notNull(),
+  alreadyUsed: integer('already_used').notNull().default(0),
+  invoiceId: text('invoice_id'),
+  status: text('status').$type<'active' | 'closed'>().notNull().default('active'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('session_packages_org_patient_idx').on(t.organizationId, t.patientId),
+  uniqueIndex('session_packages_id_org_patient_unique').on(t.id, t.organizationId, t.patientId),
+  check('session_packages_label_check', sql`char_length(btrim(${t.label})) BETWEEN 1 AND 120`),
+  check('session_packages_total_check', sql`${t.totalSessions} BETWEEN 1 AND 200`),
+  check('session_packages_already_used_check', sql`${t.alreadyUsed} >= 0 AND ${t.alreadyUsed} < ${t.totalSessions}`),
+  check('session_packages_status_check', sql`${t.status} IN ('active', 'closed')`),
+  foreignKey({
+    columns: [t.patientId, t.organizationId],
+    foreignColumns: [patientProfiles.id, patientProfiles.organizationId],
+    name: 'session_packages_patient_fk'
+  }),
+  foreignKey({
+    columns: [t.invoiceId, t.organizationId],
+    foreignColumns: [invoices.id, invoices.organizationId],
+    name: 'session_packages_invoice_fk'
+  }).onDelete('set null'),
 ]);
 
 // Appointment Reminder Deliveries

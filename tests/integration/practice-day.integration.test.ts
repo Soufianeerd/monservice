@@ -4,10 +4,11 @@ import { withFixtureMaintenance } from '../helpers/neon-fixtures';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import postgres from 'postgres';
 import { randomUUID } from 'node:crypto';
-import { closeSession, getPracticeDay } from '@/lib/services/practice-day.service';
+import { closeSession, getPracticeDay, markSessionAbsent } from '@/lib/services/practice-day.service';
 import { ensureStarterPractice } from '@/lib/services/practice-starter.service';
 import type { CloseSessionInput } from '@/lib/practice-day/types';
 import { addWeeks } from '@/lib/scheduling/series';
+import { closeSessionPackage, createSessionPackage, listPatientPackages } from '@/lib/services/session-package.service';
 import { schedulingService } from '@/lib/services/scheduling.service';
 
 vi.mock('server-only', () => ({}));
@@ -21,7 +22,7 @@ let practitioner = '', peerPractitioner = '', location = '', type = '', monday =
 
 const context = () => ({ organizationId: org, practitionerId: practitioner, userId: pro });
 const close = (input: Partial<CloseSessionInput> & { appointmentId: string }) =>
-  runManagedFixture(pro, () => closeSession(context(), { note: null, invoice: null, next: null, ...input }));
+  runManagedFixture(pro, () => closeSession(context(), { note: null, invoice: null, packageId: null, next: null, ...input }));
 const day = (user = pro, id: string | null = practitioner) => runManagedFixture(user, () => getPracticeDay(org, id));
 const count = async (table: string) => (await sql`select count(*)::int as n from ${sql(table)} where organization_id = ${org}`)[0].n as number;
 
@@ -55,7 +56,7 @@ beforeAll(async () => {
 });
 
 const wipe = () => withFixtureMaintenance(sql, async (tx) => {
-  for (const table of ['clinical_notes', 'clinical_encounters', 'care_episodes', 'invoice_lines', 'invoices', 'billing_document_sequences', 'patient_billing_links', 'clients', 'appointments']) await tx`delete from ${sql(table)} where organization_id = ${org}`;
+  for (const table of ['clinical_notes', 'clinical_encounters', 'care_episodes', 'invoice_lines', 'appointments', 'session_packages', 'invoices', 'billing_document_sequences', 'patient_billing_links', 'clients']) await tx`delete from ${sql(table)} where organization_id = ${org}`;
 });
 // Le nettoyage du banc d'essai retire aussi les identités : on les remet entre deux cas.
 beforeEach(async () => {
@@ -168,5 +169,68 @@ describe('Rendez-vous qui se répètent', () => {
     const ids = (await sql`select id from appointments where organization_id = ${org} and starts_at > now() order by starts_at`).map((row) => row.id as string);
     await runManagedFixture(pro, () => schedulingService.cancelAppointment(org, pro, { appointmentId: ids[1], reasonCode: 'patient_request', following: true }));
     expect((await upcoming()).map((row) => row.status)).toEqual(['scheduled', 'cancelled', 'cancelled', 'cancelled']);
+  });
+});
+
+describe('Forfaits de séances', () => {
+  const sell = (input: Partial<Parameters<typeof createSessionPackage>[1]> = {}) => runManagedFixture(pro, () => createSessionPackage(context(), { patientId: patient, label: 'Forfait 3 séances', total: 3, alreadyUsed: 0, invoice: null, ...input }));
+  const balance = async () => (await runManagedFixture(pro, () => listPatientPackages(org, patient))).map((item) => [item.used, item.remaining, item.active]);
+
+  it('se vend avec sa facture réglée, puis se décompte à la clôture', async () => {
+    const id = await sell({ alreadyUsed: 1, invoice: { amount: 150, vatRate: 0, paidWith: 'transfer' } });
+    expect((await sql`select status, total_ttc::float as total from invoices where organization_id = ${org}`)[0]).toMatchObject({ status: 'paid', total: 150 });
+    const session = await addSession(50);
+    expect((await day()).toClose[0].package).toMatchObject({ id, remaining: 2, total: 3 });
+    await close({ appointmentId: session, packageId: id });
+    expect(await balance()).toEqual([[2, 1, true]]);
+    const view = await day();
+    expect(view.toRenew).toMatchObject([{ packageId: id, remaining: 1 }]);
+    expect(await count('invoices')).toBe(1);
+    // Déjà décomptée : ni deuxième décompte, ni facture en plus.
+    await expect(close({ appointmentId: session, packageId: id })).rejects.toMatchObject({ code: 'SESSION_ALREADY_COUNTED' });
+    await expect(close({ appointmentId: session, invoice: { description: 'Séance', amount: 50, vatRate: 0, paidWith: null } })).rejects.toMatchObject({ code: 'SESSION_ALREADY_COUNTED' });
+  });
+
+  it('ne dépasse jamais le nombre de séances, même en simultané', async () => {
+    const id = await sell({ total: 2, alreadyUsed: 1 });
+    const sessions = [await addSession(50), await addSession(74)];
+    const results = await Promise.allSettled(sessions.map((appointmentId) => close({ appointmentId, packageId: id })));
+    expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(await balance()).toEqual([[2, 0, true]]);
+    // La base refuse aussi, sans passer par l'application.
+    await expect(sql`update appointments set package_id = ${id} where organization_id = ${org} and package_id is null`).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('décompte une absence sur demande et rend une séance annulée', async () => {
+    const id = await sell();
+    const [missed, cancelled] = [await addSession(50), await addSession(74)];
+    await runManagedFixture(pro, () => markSessionAbsent({ organizationId: org, userId: pro }, { appointmentId: missed, packageId: id }));
+    await sql`update appointments set package_id = ${id} where id = ${cancelled}`;
+    expect(await balance()).toEqual([[2, 1, true]]);
+    await runManagedFixture(pro, () => schedulingService.cancelAppointment(org, pro, { appointmentId: cancelled, reasonCode: 'other' }));
+    expect(await balance()).toEqual([[1, 2, true]]);
+  });
+
+  it('refuse un forfait clôturé ou celui d’un autre patient', async () => {
+    const [mine, theirs] = [await sell(), await sell({ patientId: other })];
+    const session = await addSession(50);
+    await expect(close({ appointmentId: session, packageId: theirs })).rejects.toMatchObject({ code: 'PACKAGE_UNAVAILABLE' });
+    await runManagedFixture(pro, () => closeSessionPackage(org, mine));
+    await expect(close({ appointmentId: session, packageId: mine })).rejects.toMatchObject({ code: 'PACKAGE_UNAVAILABLE' });
+    expect(await count('clinical_encounters')).toBe(0);
+  });
+
+  it('reste invisible et intouchable depuis un autre cabinet', async () => {
+    const id = await sell();
+    const [outsider] = await sql`select i.provider_user_id from user_identities i join users u on u.id = i.app_user_id where u.email = 'pro_b@monservice.invalid'`;
+    await sql.begin(async (tx) => {
+      await tx`grant monservice_runtime to current_user with inherit false, set true`;
+      await tx`select set_config('monservice.provider_user_id', ${outsider.provider_user_id}, true)`;
+      await tx`set local role monservice_runtime`;
+      expect(await tx`select public.current_organization_id() as id`).not.toEqual([{ id: org }]);
+      expect(await tx`select id from session_packages where id = ${id}`).toHaveLength(0);
+      expect((await tx`update session_packages set status = 'closed' where id = ${id}`).count).toBe(0);
+    });
+    expect(await balance()).toEqual([[0, 3, true]]);
   });
 });

@@ -28,6 +28,10 @@ export interface PracticeDaySession {
   /** Note de la séance ; `null` quand la séance n'est pas à soi (secret professionnel). */
   note: 'none' | 'draft' | 'final' | null;
   invoice: { id: string; number: string; paid: boolean } | null;
+  /** Forfait en cours du patient, tant que la séance n'est ni facturée ni décomptée. */
+  package: { id: string; label: string; remaining: number; total: number } | null;
+  /** Séance déjà décomptée d'un forfait. */
+  countedInPackage: boolean;
 }
 
 export interface PracticeDay {
@@ -39,6 +43,8 @@ export interface PracticeDay {
   notesToWrite: Array<{ patientId: string; patientName: string; date: string; draft: boolean }>;
   unpaid: { count: number; total: number; oldest: Array<{ id: string; number: string; name: string; due: string; amount: number; late: boolean }> };
   toCallBack: Array<{ patientId: string; patientName: string; phone: string | null; date: string }>;
+  /** Forfaits terminés ou à leur dernière séance, sans autre forfait en cours. */
+  toRenew: Array<{ packageId: string; patientId: string; patientName: string; label: string; remaining: number }>;
   /** Dernier tarif facturé par type de séance, pour préremplir la facture. */
   prices: Record<string, { amount: number; vatRate: number }>;
 }
@@ -62,6 +68,8 @@ export const closeSessionSchema = z.object({
       paidWith: z.enum(MANUAL_PAYMENT_METHODS).nullable(),
     })
     .nullable(),
+  /** Forfait à décompter, à la place d'une facture. */
+  packageId: z.string().min(1).max(200).nullable(),
   next: z
     .object({
       localDate: z.string().regex(DATE, 'Date du prochain rendez-vous invalide.'),
@@ -70,7 +78,7 @@ export const closeSessionSchema = z.object({
       count: z.number({ message: 'Indiquez le nombre de séances.' }).int('Indiquez un nombre entier de séances.').min(1, 'Indiquez au moins une séance.').max(MAX_SERIES_SESSIONS, `Au plus ${MAX_SERIES_SESSIONS} séances à la fois.`),
     })
     .nullable(),
-});
+}).refine((data) => !(data.invoice && data.packageId), { message: 'Choisissez la facture ou le forfait, pas les deux.', path: ['packageId'] });
 export type CloseSessionInput = z.infer<typeof closeSessionSchema>;
 
 export function sessionState(input: { status: string; startsAt: Date; hasEncounter: boolean; mine: boolean }, now: Date): SessionState {

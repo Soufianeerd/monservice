@@ -6,6 +6,7 @@ import { ModalOverlay } from '@/components/ui/ModalOverlay';
 import { useCareVocabulary } from '@/hooks/useCareVocabulary';
 import { MANUAL_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type ManualPaymentMethod } from '@/lib/growth/payment';
 import { addWeeks, describeSkipped, MAX_SERIES_SESSIONS } from '@/lib/scheduling/series';
+import { remainingLabel } from '@/lib/packages/types';
 import { type CloseSessionInput, type PracticeDaySession } from '@/lib/practice-day/types';
 
 type VatRate = NonNullable<CloseSessionInput['invoice']>['vatRate'];
@@ -28,6 +29,8 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
   const alreadyPresent = session.state === 'done';
   const [note, setNote] = useState('');
   const [noteFinal, setNoteFinal] = useState(false);
+  // Un forfait en cours est décompté d'office : c'est déjà payé.
+  const [countPackage, setCountPackage] = useState(session.package !== null);
   const [bill, setBill] = useState(false);
   const [description, setDescription] = useState(session.typeName);
   const [amount, setAmount] = useState(price ? String(price.amount).replace('.', ',') : '');
@@ -46,7 +49,7 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
   function submit(event: FormEvent) {
     event.preventDefault();
     setError('');
-    if (bill && total === null) {
+    if (bill && !countPackage && total === null) {
       setError('Indiquez le montant de la facture.');
       return;
     }
@@ -55,7 +58,8 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
         const result = await closeSessionAction({
           appointmentId: session.id,
           note: note.trim() ? { content: note, final: noteFinal } : null,
-          invoice: bill ? { description, amount: numericAmount, vatRate, paidWith: paidWith || null } : null,
+          packageId: countPackage ? session.package?.id ?? null : null,
+          invoice: bill && !countPackage ? { description, amount: numericAmount, vatRate, paidWith: paidWith || null } : null,
           next: plan ? { localDate: nextDate, localStartTime: nextTime, count: Number(nextCount) } : null,
         } satisfies CloseSessionInput);
         if (!result.ok) {
@@ -64,6 +68,7 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
         }
         onDone([
           alreadyPresent ? 'Séance complétée' : 'Séance terminée',
+          countPackage && session.package ? `forfait décompté, reste ${session.package.remaining - 1}` : null,
           result.invoiceId ? (paidWith ? 'facture réglée' : 'facture créée') : null,
           result.nextCount > 1 ? `${result.nextCount} rendez-vous pris` : result.nextCount === 1 ? 'prochain rendez-vous pris' : null,
         ].filter(Boolean).join(', ') + '.' + (result.skipped.length > 0 ? ` Non réservé : ${describeSkipped(result.skipped).join(' ; ')}.` : ''));
@@ -73,7 +78,7 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
     });
   }
 
-  const nothingToAdd = alreadyPresent && !note.trim() && !bill && !plan;
+  const nothingToAdd = alreadyPresent && !note.trim() && !bill && !plan && !countPackage;
 
   return (
     <ModalOverlay onClose={onClose} labelledBy={`${id}-title`} className="fixed inset-0 z-[60] m-0! flex items-end justify-center bg-black/50 sm:items-center sm:p-4">
@@ -102,7 +107,15 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
             <p className="text-sm text-gray-600">Note de séance déjà {session.note === 'draft' ? 'commencée, à terminer dans le dossier' : 'terminée'}.</p>
           )}
 
-          {session.invoice ? (
+          {session.countedInPackage && <p className="text-sm text-gray-600">Séance déjà décomptée du forfait.</p>}
+          {session.package && (
+            <label className="flex min-h-11 items-center gap-2 border-t border-gray-200 pt-4 text-sm font-medium text-gray-900">
+              <input type="checkbox" data-testid="close-package" checked={countPackage} onChange={(event) => setCountPackage(event.target.checked)} className="h-5 w-5 shrink-0 rounded" />
+              <span>Décompter du forfait «&nbsp;{session.package.label}&nbsp;» <span className="font-normal text-gray-600">({remainingLabel(session.package.remaining, session.package.total)})</span></span>
+            </label>
+          )}
+
+          {countPackage || session.countedInPackage ? null : session.invoice ? (
             <p className="text-sm text-gray-600">Déjà facturée : {session.invoice.number}{session.invoice.paid ? ', réglée' : ''}.</p>
           ) : (
             <fieldset className="border-t border-gray-200 pt-4">

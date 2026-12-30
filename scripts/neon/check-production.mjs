@@ -15,7 +15,7 @@ try{
   const live=JSON.parse(liveResult.stdout);
   if(!live.auth||['clinical-documents','einvoices'].some(bucket=>(live.buckets??live.preview?.buckets)?.[bucket]?.access!=='private'))throw new Error('Managed Auth/private bucket configuration mismatch');
   const [structure]=await owner`select count(*)::int as tables,count(*) filter(where c.relrowsecurity)::int as rls_tables from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind='r'`;
-  if(structure.tables!==59||structure.rls_tables!==59)throw new Error('Public table/RLS contract mismatch');
+  if(structure.tables!==72||structure.rls_tables!==72)throw new Error('Public table/RLS contract mismatch');
   const roles=await owner`select rolname,rolsuper,rolbypassrls,rolinherit from pg_roles where rolname in ('monservice_runtime','monservice_stripe','monservice_reminders') order by rolname`;
   if(roles.length!==3||roles.some(role=>role.rolsuper||role.rolbypassrls||role.rolinherit))throw new Error('Unsafe runtime/worker role');
   const privilegedMembership=await owner`select rolname from pg_roles where rolname in ('monservice_runtime','monservice_stripe','monservice_reminders') and pg_has_role(oid,'neon_superuser','member')`;

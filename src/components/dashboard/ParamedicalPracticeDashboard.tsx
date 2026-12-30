@@ -161,7 +161,7 @@ export default function ParamedicalPracticeDashboard({
 
         {/* Sidebar / Quick Links */}
         <div className="space-y-6">
-          {(day.notesToWrite.length > 0 || day.unpaid.count > 0 || day.toCallBack.length > 0) && <div data-testid="practice-follow-up" className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white px-5 shadow-sm">
+          {(day.notesToWrite.length > 0 || day.unpaid.count > 0 || day.toCallBack.length > 0 || day.toRenew.length > 0) && <div data-testid="practice-follow-up" className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white px-5 shadow-sm">
             {day.notesToWrite.length > 0 && <section className="py-4">
               <h2 className="font-semibold text-gray-900">Notes à écrire</h2>
               <ul className="mt-1">{day.notesToWrite.map((note) => <li key={`${note.patientId}-${note.date}`}>
@@ -174,6 +174,12 @@ export default function ParamedicalPracticeDashboard({
                 <Link href={`/facturation/factures/${invoice.id}`} className="flex min-h-11 items-center justify-between gap-3 text-sm text-gray-800 hover:underline"><span>{invoice.name}</span><span className={`shrink-0 text-right ${invoice.late ? 'text-red-700' : 'text-gray-600'}`}>{formatMoney(invoice.amount)}{invoice.late ? ', en retard' : ''}</span></Link>
               </li>)}</ul>
               {day.unpaid.count > day.unpaid.oldest.length && <Link href="/facturation/tresorerie" className="inline-flex min-h-11 items-center text-sm font-medium text-indigo-700 hover:underline">Voir les {day.unpaid.count} factures</Link>}
+            </section>}
+            {day.toRenew.length > 0 && <section className="py-4">
+              <h2 className="font-semibold text-gray-900">Forfaits à renouveler</h2>
+              <ul className="mt-1">{day.toRenew.slice(0, 5).map((item) => <li key={item.packageId}>
+                <Link href={`/patients/${item.patientId}#forfaits`} className="flex min-h-11 items-center justify-between gap-3 text-sm text-gray-800 hover:underline"><span>{item.patientName}</span><span className="shrink-0 text-gray-600">{item.remaining === 0 ? 'terminé' : 'dernière séance'}</span></Link>
+              </li>)}</ul>
             </section>}
             {day.toCallBack.length > 0 && <section className="py-4">
               <h2 className="font-semibold text-gray-900">À rappeler</h2>

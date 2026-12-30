@@ -7,10 +7,9 @@ import type { PracticeDay } from '@/lib/practice-day/types';
 import { PracticeDashboardOrganization } from '@/components/dashboard/ParamedicalPracticeDashboard';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
-vi.mock('@/app/actions/practice-day.actions', () => ({ closeSessionAction: vi.fn() }));
-vi.mock('@/app/actions/scheduling.actions', () => ({ markAppointmentNoShowAction: vi.fn() }));
+vi.mock('@/app/actions/practice-day.actions', () => ({ closeSessionAction: vi.fn(), markSessionAbsentAction: vi.fn() }));
 
-const emptyDay: PracticeDay = { isPractitioner: true, today: [], toClose: [], notesToWrite: [], unpaid: { count: 0, total: 0, oldest: [] }, toCallBack: [], prices: {} };
+const emptyDay: PracticeDay = { isPractitioner: true, today: [], toClose: [], notesToWrite: [], unpaid: { count: 0, total: 0, oldest: [] }, toCallBack: [], toRenew: [], prices: {} };
 
 describe('ParamedicalPracticeDashboard', () => {
   const mockOrganization = {

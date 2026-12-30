@@ -4,7 +4,7 @@ import { db } from '@/lib/db/server';
 import { withReadScope } from '@/lib/db/read-scope';
 import {
   appointments, appointmentTypes, careEpisodes, clients, clinicalEncounters, clinicalNotes,
-  invoiceLines, invoices, patientBillingLinks, patientProfiles, practiceLocations, practicePractitioners, practiceRooms,
+  invoiceLines, invoices, patientBillingLinks, patientProfiles, practiceLocations, practicePractitioners, practiceRooms, sessionPackages,
 } from '@/lib/db/schema';
 import { AppError } from '@/lib/errors';
 import { OPEN_INVOICE_STATUSES } from '@/lib/growth/payment';
@@ -15,6 +15,7 @@ import { clinicalRecordService } from './clinical-record.service';
 import { invoiceService } from './invoice.service';
 import { patientBillingService } from './patient-billing.service';
 import { schedulingService } from './scheduling.service';
+import { consumeSessionPackage, usedSessions } from './session-package.service';
 
 const DAY = 24 * 60 * 60 * 1000;
 const LOOKBACK_CLOSE_DAYS = 7;
@@ -37,12 +38,12 @@ export async function getPracticeDay(organizationId: string, practitionerId: str
   const isToday = sql`(${appointments.startsAt} AT TIME ZONE ${appointments.timezone})::date = (${now.toISOString()}::timestamptz AT TIME ZONE ${appointments.timezone})::date`;
 
   // Lectures seules, dans une transaction : elles partent en pipeline.
-  const [sessionRows, noteRows, unpaidRows, unpaidTotal, absenceRows, priceRows] = await withReadScope(() => Promise.all([
+  const [sessionRows, noteRows, unpaidRows, unpaidTotal, absenceRows, priceRows, packageRows] = await withReadScope(() => Promise.all([
     db.select({
       id: appointments.id, status: appointments.status, startsAt: appointments.startsAt, endsAt: appointments.endsAt, timezone: appointments.timezone,
       patientId: appointments.patientId, patientName, practitionerId: appointments.practitionerId, practitionerName: practicePractitioners.displayName,
       typeId: appointments.appointmentTypeId, typeName: appointmentTypes.name, locationName: practiceLocations.name, roomName: practiceRooms.name,
-      isToday: sql<boolean>`${isToday}`, encounterId: clinicalEncounters.id,
+      packageId: appointments.packageId, isToday: sql<boolean>`${isToday}`, encounterId: clinicalEncounters.id,
       note: sql<'draft' | 'final' | null>`(select case when bool_or(${clinicalNotes.status} = 'finalized') then 'final' when count(*) > 0 then 'draft' end from ${clinicalNotes} where ${clinicalNotes.encounterId} = ${clinicalEncounters.id} and ${clinicalNotes.organizationId} = ${appointments.organizationId})`,
       invoiceId: invoices.id, invoiceNumber: invoices.number, invoiceStatus: invoices.status,
     }).from(appointments)
@@ -85,12 +86,29 @@ export async function getPracticeDay(organizationId: string, practitionerId: str
       .innerJoin(invoiceLines, and(eq(invoiceLines.invoiceId, invoices.id), eq(invoiceLines.organizationId, invoices.organizationId), eq(invoiceLines.position, 0)))
       .where(and(eq(invoices.organizationId, organizationId), ne(invoices.status, 'cancelled')))
       .orderBy(appointments.appointmentTypeId, desc(invoices.createdAt)),
+    db.select({ id: sessionPackages.id, patientId: sessionPackages.patientId, patientName, label: sessionPackages.label, total: sessionPackages.totalSessions, used: usedSessions })
+      .from(sessionPackages)
+      .innerJoin(patientProfiles, and(eq(patientProfiles.id, sessionPackages.patientId), eq(patientProfiles.organizationId, sessionPackages.organizationId), eq(patientProfiles.isActive, true)))
+      .where(and(eq(sessionPackages.organizationId, organizationId), eq(sessionPackages.status, 'active')))
+      .orderBy(asc(sessionPackages.createdAt), asc(sessionPackages.id)),
   ]));
+
+  // Le plus ancien forfait encore ouvert est décompté en premier.
+  const packages = packageRows.map((row) => ({ ...row, remaining: row.total - row.used }));
+  const available = new Map<string, (typeof packages)[number]>();
+  const balance = new Map<string, number>();
+  for (const item of packages) {
+    balance.set(item.patientId, (balance.get(item.patientId) ?? 0) + item.remaining);
+    if (item.remaining > 0 && !available.has(item.patientId)) available.set(item.patientId, item);
+  }
+  // Une ligne par patient : son forfait le plus récent.
+  const toRenew = [...new Map(packages.filter((item) => (balance.get(item.patientId) ?? 0) <= 1).map((item) => [item.patientId, item])).values()];
 
   const today: PracticeDaySession[] = [];
   const toClose: PracticeDaySession[] = [];
   for (const row of sessionRows) {
     const mine = row.practitionerId === practitionerId;
+    const usable = row.packageId || row.invoiceId ? undefined : available.get(row.patientId);
     const start = formatUtcToLocal(row.startsAt, row.timezone);
     const session: PracticeDaySession = {
       id: row.id, patientId: row.patientId, patientName: row.patientName, practitionerName: row.practitionerName,
@@ -99,6 +117,8 @@ export async function getPracticeDay(organizationId: string, practitionerId: str
       state: sessionState({ status: row.status, startsAt: row.startsAt, hasEncounter: row.encounterId !== null, mine }, now), mine,
       note: mine ? row.note ?? 'none' : null,
       invoice: row.invoiceId && row.invoiceNumber ? { id: row.invoiceId, number: row.invoiceNumber, paid: row.invoiceStatus === 'paid' } : null,
+      package: usable ? { id: usable.id, label: usable.label, remaining: usable.remaining, total: usable.total } : null,
+      countedInPackage: row.packageId !== null,
     };
     if (row.isToday) today.push(session);
     else if (session.state === 'to_close') toClose.push(session);
@@ -118,6 +138,7 @@ export async function getPracticeDay(organizationId: string, practitionerId: str
       }),
     },
     toCallBack: absenceRows,
+    toRenew: toRenew.map((item) => ({ packageId: item.id, patientId: item.patientId, patientName: item.patientName, label: item.label, remaining: item.remaining })),
     prices: Object.fromEntries(priceRows.map((row) => [row.typeId, { amount: Number(row.amount), vatRate: Number(row.vatRate) }])),
   };
 }
@@ -138,7 +159,7 @@ export async function closeSession(
     // Verrou : deux clics simultanés ne créent ni deux séances ni deux factures.
     const [appointment] = await tx.select({
       id: appointments.id, patientId: appointments.patientId, startsAt: appointments.startsAt, status: appointments.status,
-      appointmentTypeId: appointments.appointmentTypeId, locationId: appointments.locationId, roomId: appointments.roomId,
+      appointmentTypeId: appointments.appointmentTypeId, locationId: appointments.locationId, roomId: appointments.roomId, packageId: appointments.packageId,
     }).from(appointments)
       .where(and(eq(appointments.id, input.appointmentId), eq(appointments.organizationId, organizationId), eq(appointments.practitionerId, practitionerId)))
       .limit(1).for('update');
@@ -165,8 +186,11 @@ export async function closeSession(
       if (input.note.final) await clinicalRecordService.finalizeClinicalNote(organizationId, patientId, practitionerId, note.id);
     }
 
+    if (input.packageId) await consumeSessionPackage(organizationId, appointment.id, input.packageId);
+
     let invoiceId: string | null = null;
     if (input.invoice) {
+      if (appointment.packageId) throw new AppError('Cette séance est déjà décomptée d’un forfait.', 409, 'SESSION_ALREADY_COUNTED');
       const [billed] = await tx.select({ number: invoices.number }).from(invoices)
         .where(and(eq(invoices.organizationId, organizationId), eq(invoices.appointmentId, appointment.id), ne(invoices.status, 'cancelled'))).limit(1);
       if (billed) throw new AppError(`Cette séance est déjà facturée (${billed.number}).`, 409, 'SESSION_ALREADY_BILLED');
@@ -192,5 +216,16 @@ export async function closeSession(
       }
     }
     return { invoiceId, nextCount, skipped };
+  });
+}
+
+/** Absence constatée, décomptée du forfait si le praticien le demande. */
+export async function markSessionAbsent(
+  context: { organizationId: string; userId: string },
+  input: { appointmentId: string; packageId: string | null },
+): Promise<void> {
+  await db.transaction(async () => {
+    if (input.packageId) await consumeSessionPackage(context.organizationId, input.appointmentId, input.packageId);
+    await schedulingService.markAppointmentNoShow(context.organizationId, context.userId, input.appointmentId);
   });
 }
