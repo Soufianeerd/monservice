@@ -33,6 +33,12 @@ export default function Footer() {
             <p className="text-center md:text-left text-sm text-gray-400">
               &copy; {new Date().getFullYear()} MonService. Tous droits réservés.
             </p>
+            <p className="mt-1 text-center md:text-left text-sm text-gray-500">
+              Conçu par{' '}
+              <a href="https://soufianeerd.netlify.app/" className="font-medium underline underline-offset-2 hover:text-gray-900">
+                Soufiane El Rhadi
+              </a>
+            </p>
           </div>
         </div>
       </div>

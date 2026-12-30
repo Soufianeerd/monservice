@@ -11,6 +11,7 @@ Aucun compte client ou patient en V1, dans les trois secteurs. Le code des porta
 
 | Réglage | Valeur en production | Effet |
 |---|---|---|
+| `PARTNER_SUMMARY_SECRET` | facultatif, `openssl rand -hex 32` | Même valeur que `MONSERVICE_SUMMARY_SECRET` dans Business OS : totaux d'utilisation dans son centre de contrôle. Vide = connexion désactivée |
 | `CLIENT_ACCESS_ENABLED` | **ne pas définir** | Inscription « particulier » refusée par le serveur, `/client/*`, `/invitation/portail` et `/devis/[id]/sign` fermés, panneau d'invitation masqué. Un compte client existant arrive sur `/acces-clients` |
 | `LAUNCH_INCLUDED_PLAN` | `pro` | Tant que Stripe est désactivé, tout compte dispose des droits du plan Pro. Sans cette variable, le plan gratuit plafonne à 10 devis et 10 factures par mois |
 | `NEXT_PUBLIC_CLOSED_REGISTRATION_SECTORS` | **ne pas définir** | Les trois secteurs (généraliste, artisans, paramédical) sont ouverts aux professionnels |
