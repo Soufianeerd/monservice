@@ -359,6 +359,8 @@ export const invoices = sqliteTable('invoices', {
   amountDue: moneyNumeric('amount_due').notNull().default(0),
   // Mode de règlement saisi par le professionnel (0020), hors Stripe.
   paymentMethod: text('payment_method').$type<InvoicePaymentMethod>(),
+  // Séance facturée (0028) : au plus une facture non annulée par rendez-vous.
+  appointmentId: text('appointment_id'),
 
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
@@ -374,6 +376,7 @@ export const invoices = sqliteTable('invoices', {
   uniqueIndex('invoices_org_number_unique').on(t.organizationId, t.number),
   uniqueIndex('invoices_id_org_unique').on(t.id, t.organizationId),
   uniqueIndex('invoices_id_org_client_unique').on(t.id, t.organizationId, t.clientId),
+  uniqueIndex('invoices_appointment_unique').on(t.organizationId, t.appointmentId).where(sql`appointment_id IS NOT NULL AND status <> 'cancelled'`),
   check('invoices_subtype_check', sql`${t.invoiceSubtype} IN ('standard', 'deposit', 'final')`),
   check('invoices_deposit_mode_check', sql`${t.depositMode} IN ('none', 'percentage', 'fixed')`),
   check('invoices_deposit_rate_check', sql`${t.depositRate} IS NULL OR (${t.depositRate} >= 0 AND ${t.depositRate} <= 100)`),
@@ -407,6 +410,11 @@ export const invoices = sqliteTable('invoices', {
     foreignColumns: [t.id, t.organizationId],
     name: 'invoices_supersedes_fk',
   }),
+  foreignKey({
+    columns: [t.appointmentId, t.organizationId],
+    foreignColumns: [appointments.id, appointments.organizationId],
+    name: 'invoices_appointment_fk',
+  }).onDelete('set null'),
 ]);
 
 // Invoice Sections (Lots, Tranches, Sections, Options, Variants)

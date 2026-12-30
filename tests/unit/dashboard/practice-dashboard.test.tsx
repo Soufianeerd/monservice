@@ -1,9 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import ParamedicalPracticeDashboard from '@/components/dashboard/ParamedicalPracticeDashboard';
 import { getParamedicalWorkspaceConfig } from '@/lib/workspaces/paramedical/config';
 import { resolveWorkspace } from '@/lib/workspaces/resolver';
+import type { PracticeDay } from '@/lib/practice-day/types';
 import { PracticeDashboardOrganization } from '@/components/dashboard/ParamedicalPracticeDashboard';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/app/actions/practice-day.actions', () => ({ closeSessionAction: vi.fn() }));
+vi.mock('@/app/actions/scheduling.actions', () => ({ markAppointmentNoShowAction: vi.fn() }));
+
+const emptyDay: PracticeDay = { isPractitioner: true, today: [], toClose: [], notesToWrite: [], unpaid: { count: 0, total: 0, oldest: [] }, toCallBack: [], prices: {} };
 
 describe('ParamedicalPracticeDashboard', () => {
   const mockOrganization = {
@@ -33,6 +40,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     
@@ -63,6 +71,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={workspace} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Espace Paramédical')).toBeInTheDocument();
@@ -74,6 +83,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Faire bilan')).toBeInTheDocument();
@@ -88,6 +98,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Aucune tâche ouverte.')).toBeInTheDocument();
@@ -100,6 +111,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     
@@ -116,6 +128,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={dietitianWs} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     

@@ -216,6 +216,7 @@ export class PatientBillingService {
       taxAmount: totalTax,
       totalTTC,
       message: input.notes || null,
+      appointmentId: input.appointmentId ?? null,
       customerCountry: 'FR',
       customerType: 'B2C',
       vatTreatment: totalTax === 0 ? 'exempt' : 'standard',

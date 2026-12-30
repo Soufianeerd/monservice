@@ -91,7 +91,12 @@ test('Le cabinet sépare les coordonnées, le planning, les prestations et l’a
 
 test('La navigation et les filtres patients restent utilisables sur mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await signIn(page); await page.getByLabel('Réduire l’aide').click();
+  await signIn(page);
+  // Sur téléphone, l'aide ne recouvre pas la page : elle s'ouvre par son bouton.
+  await expect(page.getByTestId('practice-day')).toBeVisible();
+  await expect(page.getByLabel('Aide contextuelle')).toHaveCount(0);
+  await page.getByLabel('Comprendre cette page').click();
+  await page.getByLabel('Réduire l’aide').click();
   await page.getByLabel('Ouvrir le menu').click();
   await page.getByRole('link', { name: 'Patients', exact: true }).click();
   await expect(page).toHaveURL(/\/patients$/);

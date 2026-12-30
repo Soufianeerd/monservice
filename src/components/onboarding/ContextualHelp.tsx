@@ -25,6 +25,8 @@ export default function ContextualHelp() {
   // paramédical (V1 gelée) garde son ouverture d'origine.
   const startsOpen = useCallback(() => {
     const preference = localStorage.getItem('monservice_contextual_help');
+    // Sur téléphone, le cadre cacherait la moitié de l'écran : il s'ouvre par son bouton.
+    if (preference === null && window.innerWidth < 640) return false;
     return type === 'paramedical' ? preference !== 'off' : preference === 'on';
   }, [type]);
   const [running, setRunning] = useState(false);

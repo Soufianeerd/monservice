@@ -5,7 +5,8 @@ export interface PageHelp { title: string; text: string; steps: HelpStep[] }
 
 const overview = 'main h1, main h2';
 const help: Record<string, PageHelp> = {
-  '/dashboard': { title: 'Votre journée au cabinet', text: 'Retrouvez vos tâches et commencez une action : ajouter un patient, planifier un rendez-vous ou créer une facture.', steps: [
+  '/dashboard': { title: 'Votre journée au cabinet', text: 'Terminez vos séances du jour, puis traitez ce qui reste : notes, factures à encaisser, patients à rappeler et tâches.', steps: [
+    { title: 'Les séances du jour', text: '« Terminer » confirme la présence et propose, sur le même écran, la note, la facture, le règlement et le prochain rendez-vous. « Absent » enregistre une absence.', target: '[data-guide="dashboard-day"]' },
     { title: 'Les tâches à traiter', text: 'Ce cadre affiche le nombre de tâches ouvertes, les prochaines échéances et leur priorité. « Voir les tâches » permet de créer et suivre vos rappels administratifs.', target: '[data-guide="dashboard-tasks"]' },
     { title: 'Les coordonnées de votre cabinet', text: 'Ce bouton ouvre le nom et les coordonnées de votre activité. Le guide vous accompagnera jusqu’au bouton d’enregistrement.', target: 'main a[href="/parametres/organisation"]' },
     { title: 'Ajouter un patient', text: 'Cliquez ici pour créer sa fiche administrative. Le guide pourra vous accompagner champ par champ.', target: 'main a[href="/patients/new"]' },

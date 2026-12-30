@@ -4,6 +4,8 @@ import { Calendar, CheckSquare, FileText, Settings, MapPin, Briefcase, AlertCirc
 import { ParamedicalWorkspaceConfig } from '@/lib/workspaces/types';
 import { PracticeDashboardData } from '@/lib/services/practice-dashboard.service';
 import { Organization } from '@/lib/data/interfaces';
+import type { PracticeDay } from '@/lib/practice-day/types';
+import PracticeDayBoard from './PracticeDayBoard';
 
 export type PracticeDashboardOrganization = Readonly<
   Pick<Organization, 'name' | 'address' | 'city' | 'postalCode' | 'phone'>
@@ -13,12 +15,14 @@ interface ParamedicalPracticeDashboardProps {
   workspace: ParamedicalWorkspaceConfig;
   organization: PracticeDashboardOrganization;
   data: PracticeDashboardData;
+  day: PracticeDay;
 }
 
 export default function ParamedicalPracticeDashboard({
   workspace,
   organization,
   data,
+  day,
 }: ParamedicalPracticeDashboardProps) {
   const vocabulary = vocabularyFromCustomerTerm(workspace.terminology.customerSingular);
   const t = (text: string) => adaptCareText(text, vocabulary);
@@ -32,6 +36,8 @@ export default function ParamedicalPracticeDashboard({
       year: 'numeric'
     });
   };
+
+  const formatMoney = (value: number) => value.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
 
   const getPriorityColor = (priority: string | null) => {
     switch (priority) {
@@ -91,12 +97,12 @@ export default function ParamedicalPracticeDashboard({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8" data-tour="dashboard-activities">
-        {/* Main Content Area (Tasks) */}
         <div className="lg:col-span-2 space-y-6">
-          <div data-guide="dashboard-tasks" data-guide-title="À traiter" data-guide-text="Ce cadre affiche les rappels administratifs ouverts, leurs échéances et leur priorité. Utilisez Voir les tâches pour les retrouver ou en ajouter. Une tâche ne réserve pas de rendez-vous." className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+          <PracticeDayBoard day={day} />
+          <div data-guide="dashboard-tasks" data-guide-title="Vos tâches" data-guide-text="Ce cadre affiche les rappels administratifs ouverts, leurs échéances et leur priorité. Utilisez Voir les tâches pour les retrouver ou en ajouter. Une tâche ne réserve pas de rendez-vous." className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
             <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
               <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                À traiter
+                Vos tâches
                 <span className="bg-blue-100 text-blue-700 text-xs font-medium px-2.5 py-0.5 rounded-full">
                   {data.openTaskCount} {data.openTaskCount > 1 ? 'tâches ouvertes' : 'tâche ouverte'}
                 </span>
@@ -155,6 +161,29 @@ export default function ParamedicalPracticeDashboard({
 
         {/* Sidebar / Quick Links */}
         <div className="space-y-6">
+          {(day.notesToWrite.length > 0 || day.unpaid.count > 0 || day.toCallBack.length > 0) && <div data-testid="practice-follow-up" className="divide-y divide-gray-200 rounded-xl border border-gray-200 bg-white px-5 shadow-sm">
+            {day.notesToWrite.length > 0 && <section className="py-4">
+              <h2 className="font-semibold text-gray-900">Notes à écrire</h2>
+              <ul className="mt-1">{day.notesToWrite.map((note) => <li key={`${note.patientId}-${note.date}`}>
+                <Link href={`/patients/${note.patientId}/clinique`} className="flex min-h-11 items-center justify-between gap-3 text-sm text-gray-800 hover:underline"><span>{note.patientName}</span><span className="shrink-0 text-gray-600">{formatDate(note.date)}{note.draft ? ', commencée' : ''}</span></Link>
+              </li>)}</ul>
+            </section>}
+            {day.unpaid.count > 0 && <section className="py-4">
+              <h2 className="font-semibold text-gray-900">À encaisser : {formatMoney(day.unpaid.total)}</h2>
+              <ul className="mt-1">{day.unpaid.oldest.map((invoice) => <li key={invoice.id}>
+                <Link href={`/facturation/factures/${invoice.id}`} className="flex min-h-11 items-center justify-between gap-3 text-sm text-gray-800 hover:underline"><span>{invoice.name}</span><span className={`shrink-0 text-right ${invoice.late ? 'text-red-700' : 'text-gray-600'}`}>{formatMoney(invoice.amount)}{invoice.late ? ', en retard' : ''}</span></Link>
+              </li>)}</ul>
+              {day.unpaid.count > day.unpaid.oldest.length && <Link href="/facturation/tresorerie" className="inline-flex min-h-11 items-center text-sm font-medium text-indigo-700 hover:underline">Voir les {day.unpaid.count} factures</Link>}
+            </section>}
+            {day.toCallBack.length > 0 && <section className="py-4">
+              <h2 className="font-semibold text-gray-900">À rappeler</h2>
+              <p className="text-sm text-gray-600">Absents sans nouveau rendez-vous.</p>
+              <ul className="mt-1">{day.toCallBack.map((patient) => <li key={patient.patientId} className="flex min-h-11 items-center justify-between gap-3 text-sm">
+                <Link href={`/patients/${patient.patientId}`} className="text-gray-800 hover:underline">{patient.patientName}</Link>
+                {patient.phone ? <a href={`tel:${patient.phone.replace(/[^+\d]/g, '')}`} className="inline-flex min-h-11 shrink-0 items-center font-medium text-indigo-700 hover:underline">{patient.phone}</a> : <span className="shrink-0 text-gray-600">Sans téléphone</span>}
+              </li>)}</ul>
+            </section>}
+          </div>}
           <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
             <h2 className="text-sm font-semibold text-gray-900 uppercase tracking-wider mb-4">
               Commencer une action

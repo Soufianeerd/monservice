@@ -6,6 +6,7 @@ import { getProfessionalStatsAction } from '@/app/actions/dashboard.actions';
 import { dashboardService } from '@/lib/services/dashboard.service';
 import { resolveWorkspace } from '@/lib/workspaces/resolver';
 import { getPracticeDashboardAction } from '@/app/actions/practice-dashboard.actions';
+import { getPracticeDayAction } from '@/app/actions/practice-day.actions';
 import { getFieldServiceDashboardMetrics } from '@/lib/services/field-service-operations.service';
 import ParamedicalPracticeDashboard from '@/components/dashboard/ParamedicalPracticeDashboard';
 import FieldServiceDashboard from '@/components/dashboard/FieldServiceDashboard';
@@ -66,6 +67,7 @@ export default async function DashboardPage() {
         workspace={loaded.workspace}
         organization={loaded.organization}
         data={loaded.data}
+        day={await getPracticeDayAction()}
       />
     );
   }

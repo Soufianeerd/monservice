@@ -20,6 +20,12 @@ vi.mock('@/app/actions/practice-dashboard.actions', () => ({
   getPracticeDashboardAction: vi.fn(),
 }));
 
+vi.mock('@/app/actions/practice-day.actions', () => ({
+  getPracticeDayAction: vi.fn(),
+}));
+
+vi.mock('@/lib/services/practice-starter.service', () => ({ prepareStarterPractice: vi.fn() }));
+
 // Mock components to avoid deep rendering issues
 vi.mock('@/components/crm/DashboardStats', () => ({
   default: () => <div data-testid="dashboard-stats">Dashboard Stats</div>,
