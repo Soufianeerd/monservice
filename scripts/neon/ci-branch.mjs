@@ -56,6 +56,9 @@ try {
   command('node',['scripts/neon/runtime-credentials.mjs'],environment,true);
   const run = (args, extraEnvironment = {}) => command('node',['scripts/neon/run-tests.mjs',...args],{...environment,...extraEnvironment},true);
   if (!authOnly) run(['npx','tsx','scripts/e2e/seed-local.ts']);
+  // Les suites des portails (version N) exigent l'accès ouvert aussi dans la base ;
+  // la recette et la passe V1 tournent verrou fermé, comme la production.
+  if (!recette) command('node',['scripts/neon/client-access.mjs','open'],environment,true);
   if (recette) {
     // Recette visuelle, réglages de production V1 : espaces clients fermés,
     // trois secteurs ouverts à l'inscription (variable lue à la compilation).
@@ -88,6 +91,7 @@ try {
       // Version-N journeys (client and patient spaces) stay executable behind the flag.
       command('node',['scripts/neon/run-tests.mjs','npx','playwright','test','--workers=1'],{...environment,E2E_PRODUCTION_BUILD:'true',CLIENT_ACCESS_ENABLED:'true',DATABASE_POOL_MAX:'10'},true);
       // V1 scope exactly as production runs it: client spaces closed.
+      command('node',['scripts/neon/client-access.mjs','closed'],environment,true);
       command('node',['scripts/neon/run-tests.mjs','npx','playwright','test','--workers=1'],{...environment,E2E_PRODUCTION_BUILD:'true',E2E_V1_SCOPE:'true',CLIENT_ACCESS_ENABLED:'false',DATABASE_POOL_MAX:'10'},true);
     }
   }
