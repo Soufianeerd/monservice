@@ -8,7 +8,6 @@ import {
   AppointmentCalendarEventDTO,
   AvailabilityRuleDTO,
   AvailabilityExceptionDTO,
-  AppointmentDTO,
 } from '@/lib/scheduling/types';
 import {
   listAppointmentsForCalendarAction,
@@ -220,7 +219,7 @@ export function ParamedicalCalendar({ bootstrap }: Props) {
     setIsBookingModalOpen(true);
   };
 
-  const handleModalSuccess = (_saved: AppointmentDTO) => {
+  const handleModalSuccess = () => {
     setIsBookingModalOpen(false);
     loadCalendarData();
   };

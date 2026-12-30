@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MANUAL_PAYMENT_METHODS } from '@/lib/growth/payment';
+import { MAX_SERIES_SESSIONS } from '@/lib/scheduling/series';
 
 /**
  * État d'une séance dans « Aujourd'hui ».
@@ -65,17 +66,12 @@ export const closeSessionSchema = z.object({
     .object({
       localDate: z.string().regex(DATE, 'Date du prochain rendez-vous invalide.'),
       localStartTime: z.string().regex(TIME, 'Heure du prochain rendez-vous invalide.'),
+      /** Nombre de séances à prendre, une par semaine. */
+      count: z.number({ message: 'Indiquez le nombre de séances.' }).int('Indiquez un nombre entier de séances.').min(1, 'Indiquez au moins une séance.').max(MAX_SERIES_SESSIONS, `Au plus ${MAX_SERIES_SESSIONS} séances à la fois.`),
     })
     .nullable(),
 });
 export type CloseSessionInput = z.infer<typeof closeSessionSchema>;
-
-/** Même jour de la semaine, la semaine suivante (dates locales, sans fuseau). */
-export function oneWeekLater(localDate: string): string {
-  const date = new Date(`${localDate}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + 7);
-  return date.toISOString().slice(0, 10);
-}
 
 export function sessionState(input: { status: string; startsAt: Date; hasEncounter: boolean; mine: boolean }, now: Date): SessionState {
   if (input.status === 'no_show') return 'no_show';

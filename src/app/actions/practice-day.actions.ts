@@ -13,7 +13,7 @@ export async function getPracticeDayAction() {
   return getPracticeDay(organizationId, await findActiveClinicalPractitioner(organizationId, userId));
 }
 
-export type CloseSessionResult = { ok: true; invoiceId: string | null; nextAppointmentId: string | null } | { ok: false; error: string };
+export type CloseSessionResult = ({ ok: true } & Awaited<ReturnType<typeof closeSession>>) | { ok: false; error: string };
 
 /** Message lisible : une exception d'action serveur est masquée en production. */
 export async function closeSessionAction(rawInput: unknown): Promise<CloseSessionResult> {

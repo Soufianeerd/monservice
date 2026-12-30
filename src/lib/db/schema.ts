@@ -1117,6 +1117,8 @@ export const appointments = sqliteTable('appointments', {
   cancellationReasonCode: text('cancellation_reason_code'),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   noShowAt: timestamp('no_show_at', { withTimezone: true }),
+  // Séances répétées (0029) : même identifiant pour toute la série.
+  seriesId: text('series_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -1125,6 +1127,7 @@ export const appointments = sqliteTable('appointments', {
   index('appointments_patient_start_idx').on(t.organizationId, t.patientId, t.startsAt),
   index('appointments_location_start_idx').on(t.organizationId, t.locationId, t.startsAt),
   index('appointments_room_start_idx').on(t.organizationId, t.roomId, t.startsAt),
+  index('appointments_series_idx').on(t.organizationId, t.seriesId, t.startsAt).where(sql`series_id IS NOT NULL`),
   uniqueIndex('appointments_org_id_unique').on(t.id, t.organizationId),
   uniqueIndex('appointments_id_org_patient_practitioner_unique').on(t.id, t.organizationId, t.patientId, t.practitionerId),
   check('appointments_status_check', sql`${t.status} IN ('scheduled', 'cancelled', 'no_show')`),

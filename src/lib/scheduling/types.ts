@@ -118,6 +118,8 @@ export interface AppointmentCalendarEventDTO {
   status: AppointmentStatus;
   cancellationReasonCode: AppointmentCancellationReasonCode | null;
   cancelledAt: string | null;
+  /** Série de rendez-vous répétés, le cas échéant. */
+  seriesId?: string | null;
   noShowAt: string | null;
   localDate: string; // YYYY-MM-DD in Location's timezone
   localStartTime: string; // HH:mm in Location's timezone

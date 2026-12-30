@@ -6,7 +6,9 @@ import postgres from 'postgres';
 import { randomUUID } from 'node:crypto';
 import { closeSession, getPracticeDay } from '@/lib/services/practice-day.service';
 import { ensureStarterPractice } from '@/lib/services/practice-starter.service';
-import { oneWeekLater, type CloseSessionInput } from '@/lib/practice-day/types';
+import type { CloseSessionInput } from '@/lib/practice-day/types';
+import { addWeeks } from '@/lib/scheduling/series';
+import { schedulingService } from '@/lib/services/scheduling.service';
 
 vi.mock('server-only', () => ({}));
 
@@ -49,7 +51,7 @@ beforeAll(async () => {
   // Un lundi à venir : couvert par les horaires de départ (9 h – 12 h).
   const next = new Date();
   next.setUTCDate(next.getUTCDate() + ((8 - next.getUTCDay()) % 7 || 7));
-  monday = oneWeekLater(next.toISOString().slice(0, 10));
+  monday = addWeeks(next.toISOString().slice(0, 10), 1);
 });
 
 const wipe = () => withFixtureMaintenance(sql, async (tx) => {
@@ -73,11 +75,12 @@ afterAll(async () => {
 describe('Aujourd’hui : clôture d’une séance', () => {
   it('enregistre présence, note, facture réglée et prochain rendez-vous ensemble', async () => {
     const id = await addSession(1);
-    const result = await close({ appointmentId: id, note: { content: 'Séance bien tolérée.', final: true }, invoice: { description: 'Consultation', amount: 55, vatRate: 0, paidWith: 'card' }, next: { localDate: monday, localStartTime: '10:00' } });
+    const result = await close({ appointmentId: id, note: { content: 'Séance bien tolérée.', final: true }, invoice: { description: 'Consultation', amount: 55, vatRate: 0, paidWith: 'card' }, next: { localDate: monday, localStartTime: '10:00', count: 1 } });
     const [invoice] = await sql`select status, payment_method, total_ttc, appointment_id from invoices where id = ${result.invoiceId}`;
     expect([invoice.status, invoice.payment_method, Number(invoice.total_ttc), invoice.appointment_id]).toEqual(['paid', 'card', 55, id]);
     expect((await sql`select status from clinical_notes where organization_id = ${org}`).map((row) => row.status)).toEqual(['finalized']);
-    expect((await sql`select patient_id from appointments where id = ${result.nextAppointmentId}`)[0].patient_id).toBe(patient);
+    expect(result.nextCount).toBe(1);
+    expect(await sql`select id from appointments where patient_id = ${patient} and starts_at > now()`).toHaveLength(1);
 
     const view = await day();
     expect(view.toClose).toEqual([]);
@@ -88,7 +91,7 @@ describe('Aujourd’hui : clôture d’une séance', () => {
 
   it('n’enregistre rien si le prochain créneau est refusé', async () => {
     const id = await addSession(1);
-    await expect(close({ appointmentId: id, note: { content: 'Note', final: false }, invoice: { description: 'Consultation', amount: 55, vatRate: 0, paidWith: null }, next: { localDate: monday, localStartTime: '23:00' } })).rejects.toMatchObject({ name: 'AppError' });
+    await expect(close({ appointmentId: id, note: { content: 'Note', final: false }, invoice: { description: 'Consultation', amount: 55, vatRate: 0, paidWith: null }, next: { localDate: monday, localStartTime: '23:00', count: 1 } })).rejects.toMatchObject({ name: 'AppError' });
     for (const table of ['clinical_encounters', 'clinical_notes', 'care_episodes', 'invoices']) expect(await count(table)).toBe(0);
   });
 
@@ -130,5 +133,40 @@ describe('Aujourd’hui : clôture d’une séance', () => {
     await addSession(-48, { patientId: other });
     view = await day();
     expect(view.toCallBack).toEqual([]);
+  });
+
+  it('prend les 5 prochaines séances depuis la clôture', async () => {
+    const id = await addSession(1);
+    expect(await close({ appointmentId: id, next: { localDate: monday, localStartTime: '10:00', count: 5 } })).toMatchObject({ nextCount: 5, skipped: [] });
+  });
+});
+
+describe('Rendez-vous qui se répètent', () => {
+  const slot = () => ({ patientId: patient, practitionerId: practitioner, appointmentTypeId: type, locationId: location, roomId: null, localDate: monday, localStartTime: '10:00' });
+  const book = (count: number, everyWeeks = 1) => runManagedFixture(pro, () => schedulingService.createAppointmentSeries(org, pro, slot(), { everyWeeks, count }));
+  const upcoming = async () => (await sql`select to_char(starts_at at time zone timezone, 'YYYY-MM-DD HH24:MI') as at, status, series_id from appointments where organization_id = ${org} and starts_at > now() order by starts_at`);
+
+  it('garde le même jour et la même heure, changement d’heure compris', async () => {
+    const result = await book(30);
+    const rows = await upcoming();
+    expect(result.createdCount).toBe(30);
+    expect(rows.map((row) => row.at)).toEqual(Array.from({ length: 30 }, (_, i) => `${addWeeks(monday, i)} 10:00`));
+    expect(new Set(rows.map((row) => row.series_id)).size).toBe(1);
+  });
+
+  it('signale les dates prises ou fermées sans perdre les autres', async () => {
+    const taken = addWeeks(monday, 1), closed = addWeeks(monday, 2);
+    await runManagedFixture(pro, () => schedulingService.createAppointment(org, pro, { ...slot(), patientId: other, localDate: taken }));
+    await runManagedFixture(pro, () => schedulingService.createAvailabilityException(org, { practitionerId: practitioner, locationId: location, localDate: closed, kind: 'closed', startTime: null, endTime: null }));
+    const result = await book(4);
+    await sql`delete from practitioner_availability_exceptions where organization_id = ${org}`;
+    expect(result).toMatchObject({ createdCount: 2, skipped: [{ localDate: taken, reason: 'taken' }, { localDate: closed, reason: 'closed' }] });
+  });
+
+  it('annule une séance, puis toutes les suivantes, sans toucher aux précédentes', async () => {
+    await book(4, 2);
+    const ids = (await sql`select id from appointments where organization_id = ${org} and starts_at > now() order by starts_at`).map((row) => row.id as string);
+    await runManagedFixture(pro, () => schedulingService.cancelAppointment(org, pro, { appointmentId: ids[1], reasonCode: 'patient_request', following: true }));
+    expect((await upcoming()).map((row) => row.status)).toEqual(['scheduled', 'cancelled', 'cancelled', 'cancelled']);
   });
 });

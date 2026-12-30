@@ -10,6 +10,7 @@ import { AppError } from '@/lib/errors';
 import { OPEN_INVOICE_STATUSES } from '@/lib/growth/payment';
 import { closeSessionSchema, sessionState, type CloseSessionInput, type PracticeDay, type PracticeDaySession } from '@/lib/practice-day/types';
 import { formatUtcToLocal } from '@/lib/scheduling/availability';
+import type { SkippedSession } from '@/lib/scheduling/series';
 import { clinicalRecordService } from './clinical-record.service';
 import { invoiceService } from './invoice.service';
 import { patientBillingService } from './patient-billing.service';
@@ -129,7 +130,7 @@ export async function getPracticeDay(organizationId: string, practitionerId: str
 export async function closeSession(
   context: { organizationId: string; practitionerId: string; userId: string },
   rawInput: CloseSessionInput,
-): Promise<{ invoiceId: string | null; nextAppointmentId: string | null }> {
+): Promise<{ invoiceId: string | null; nextCount: number; skipped: SkippedSession[] }> {
   const input = closeSessionSchema.parse(rawInput);
   const { organizationId, practitionerId, userId } = context;
 
@@ -178,12 +179,18 @@ export async function closeSession(
       if (input.invoice.paidWith) await invoiceService.recordManualPayment(invoiceId, organizationId, userId, { paidOn: today, method: input.invoice.paidWith });
     }
 
-    let nextAppointmentId: string | null = null;
+    let nextCount = 0;
+    let skipped: SkippedSession[] = [];
     if (input.next) {
-      nextAppointmentId = (await schedulingService.createAppointment(organizationId, userId, {
-        patientId, practitionerId, appointmentTypeId: appointment.appointmentTypeId, locationId: appointment.locationId, roomId: appointment.roomId, ...input.next,
-      })).id;
+      const { count, ...slot } = input.next;
+      const next = { patientId, practitionerId, appointmentTypeId: appointment.appointmentTypeId, locationId: appointment.locationId, roomId: appointment.roomId, ...slot };
+      if (count > 1) {
+        ({ createdCount: nextCount, skipped } = await schedulingService.createAppointmentSeries(organizationId, userId, next, { everyWeeks: 1, count }));
+      } else {
+        await schedulingService.createAppointment(organizationId, userId, next);
+        nextCount = 1;
+      }
     }
-    return { invoiceId, nextAppointmentId };
+    return { invoiceId, nextCount, skipped };
   });
 }

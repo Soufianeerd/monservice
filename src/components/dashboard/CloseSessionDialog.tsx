@@ -5,7 +5,8 @@ import { closeSessionAction } from '@/app/actions/practice-day.actions';
 import { ModalOverlay } from '@/components/ui/ModalOverlay';
 import { useCareVocabulary } from '@/hooks/useCareVocabulary';
 import { MANUAL_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, type ManualPaymentMethod } from '@/lib/growth/payment';
-import { oneWeekLater, type CloseSessionInput, type PracticeDaySession } from '@/lib/practice-day/types';
+import { addWeeks, describeSkipped, MAX_SERIES_SESSIONS } from '@/lib/scheduling/series';
+import { type CloseSessionInput, type PracticeDaySession } from '@/lib/practice-day/types';
 
 type VatRate = NonNullable<CloseSessionInput['invoice']>['vatRate'];
 const VAT_RATES: readonly VatRate[] = [0, 5.5, 10, 20];
@@ -33,8 +34,9 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
   const [vatRate, setVatRate] = useState<VatRate>(price && isVatRate(price.vatRate) ? price.vatRate : 0);
   const [paidWith, setPaidWith] = useState<ManualPaymentMethod | ''>('');
   const [plan, setPlan] = useState(false);
-  const [nextDate, setNextDate] = useState(oneWeekLater(session.localDate));
+  const [nextDate, setNextDate] = useState(addWeeks(session.localDate, 1));
   const [nextTime, setNextTime] = useState(session.localStart);
+  const [nextCount, setNextCount] = useState('1');
   const [error, setError] = useState('');
   const [pending, startTransition] = useTransition();
 
@@ -54,7 +56,7 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
           appointmentId: session.id,
           note: note.trim() ? { content: note, final: noteFinal } : null,
           invoice: bill ? { description, amount: numericAmount, vatRate, paidWith: paidWith || null } : null,
-          next: plan ? { localDate: nextDate, localStartTime: nextTime } : null,
+          next: plan ? { localDate: nextDate, localStartTime: nextTime, count: Number(nextCount) } : null,
         } satisfies CloseSessionInput);
         if (!result.ok) {
           setError(result.error);
@@ -63,8 +65,8 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
         onDone([
           alreadyPresent ? 'Séance complétée' : 'Séance terminée',
           result.invoiceId ? (paidWith ? 'facture réglée' : 'facture créée') : null,
-          result.nextAppointmentId ? 'prochain rendez-vous pris' : null,
-        ].filter(Boolean).join(', ') + '.');
+          result.nextCount > 1 ? `${result.nextCount} rendez-vous pris` : result.nextCount === 1 ? 'prochain rendez-vous pris' : null,
+        ].filter(Boolean).join(', ') + '.' + (result.skipped.length > 0 ? ` Non réservé : ${describeSkipped(result.skipped).join(' ; ')}.` : ''));
       } catch {
         setError('Connexion interrompue. Vérifiez la séance avant de recommencer.');
       }
@@ -148,6 +150,10 @@ export function CloseSessionDialog({ session, price, onClose, onDone }: CloseSes
               <div>
                 <label htmlFor={`${id}-time`} className="block text-sm text-gray-700">Heure</label>
                 <input id={`${id}-time`} data-testid="close-next-time" type="time" required value={nextTime} onChange={(event) => setNextTime(event.target.value)} className={field} />
+              </div>
+              <div className="col-span-2">
+                <label htmlFor={`${id}-count`} className="block text-sm text-gray-700">Nombre de séances, une par semaine</label>
+                <input id={`${id}-count`} data-testid="close-next-count" type="number" inputMode="numeric" required min={1} max={MAX_SERIES_SESSIONS} step={1} value={nextCount} onChange={(event) => setNextCount(event.target.value)} className={field} />
               </div>
               <p className="col-span-2 text-xs text-gray-600">{t('Même patient, même type de séance et même lieu.')}</p>
             </div>}

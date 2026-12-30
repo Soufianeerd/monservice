@@ -35,12 +35,14 @@ export function AppointmentDetailsModal({
   const t = useCareVocabulary();
   const [isCancelling, setIsCancelling] = useState(false);
   const [selectedReason, setSelectedReason] = useState<AppointmentCancellationReasonCode>('patient_request');
+  const [cancelFollowing, setCancelFollowing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [matchingCandidates, setMatchingCandidates] = useState<WaitlistMatchDTO[] | null>(null);
 
   useEffect(() => {
     setIsCancelling(false);
+    setCancelFollowing(false);
     setSelectedReason('patient_request');
     setErrorMessage(null);
     setMatchingCandidates(null);
@@ -61,6 +63,7 @@ export function AppointmentDetailsModal({
       await cancelAppointmentAction({
         appointmentId: appointment.id,
         reasonCode: selectedReason,
+        ...(appointment.seriesId && cancelFollowing ? { following: true } : {}),
       });
 
       // Find matching waitlist candidates
@@ -254,6 +257,12 @@ export function AppointmentDetailsModal({
                 ))}
               </select>
             </div>
+            {appointment.seriesId && (
+              <label className="flex min-h-11 items-center gap-2 text-sm text-gray-900">
+                <input type="checkbox" checked={cancelFollowing} onChange={(e) => setCancelFollowing(e.target.checked)} disabled={isSubmitting} className="h-5 w-5 rounded" />
+                Annuler aussi les séances suivantes de la série
+              </label>
+            )}
             <div className="flex justify-end gap-2">
               <button
                 type="button"
