@@ -467,6 +467,11 @@ export default function NewQuotePage() {
                 className="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:border-blue-500 focus:outline-none"
               >
                 <option value="">{isPractice ? 'Sélectionner un patient...' : 'Sélectionner un client...'}</option>
+                {/* Client déjà choisi mais absent de la liste (chargement en cours) : sans
+                    cette option, le champ obligatoire paraît vide et bloque l'enregistrement. */}
+                {clientId && !clients.some((c) => c.id === clientId) && (
+                  <option value={clientId}>{isPractice ? 'Patient sélectionné' : 'Client sélectionné'}</option>
+                )}
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} {c.company ? `(${c.company})` : ''}

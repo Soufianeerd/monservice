@@ -384,6 +384,12 @@ export const quoteService = {
         })
         .where(eq(invoices.id, quoteId));
 
+      // Les lignes sont retirées avant les lots : la clé étrangère composite
+      // (lot, organisation, document) interdit d'effacer un lot encore utilisé.
+      // Remplacer les lots seuls réécrit donc aussi les lignes existantes.
+      const rewriteLines = Boolean(validated.lines || validated.sections);
+      if (rewriteLines) await tx.delete(invoiceLines).where(eq(invoiceLines.invoiceId, quoteId));
+
       // Remplacement transactionnel des sections si fournies
       const sectionIdMap = new Map<string, string>();
       if (validated.sections) {
@@ -412,12 +418,20 @@ export const quoteService = {
       }
 
       // Remplacement transactionnel des lignes si fournies
-      if (validated.lines) {
-        await tx.delete(invoiceLines).where(eq(invoiceLines.invoiceId, quoteId));
+      if (rewriteLines) {
         for (let i = 0; i < totals.lines.length; i++) {
           const l = totals.lines[i];
           const lineId = generateId();
-          const mappedSectionId = l.sectionId ? (sectionIdMap.get(l.sectionId) || l.sectionId) : null;
+          let mappedSectionId = l.sectionId ?? null;
+          if (mappedSectionId && validated.sections) {
+            const replacement = sectionIdMap.get(mappedSectionId) ?? null;
+            // Une ligne envoyée avec un lot inconnu est une erreur ; une ligne
+            // conservée dont le lot a été retiré passe simplement hors lot.
+            if (!replacement && validated.lines) {
+              throw new AppError('Une ligne du devis renvoie à un lot introuvable', 400, 'INVALID_SECTION');
+            }
+            mappedSectionId = replacement;
+          }
 
           await tx.insert(invoiceLines).values({
             id: lineId,
