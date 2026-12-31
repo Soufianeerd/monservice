@@ -5,6 +5,8 @@ import { patientRegistryService } from '@/lib/services/patient-registry.service'
 import { organizationService } from '@/lib/services/organization.service';
 import { resolveWorkspace } from '@/lib/workspaces';
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { IMPORT_BATCH_SIZE } from '@/lib/patients/import';
 import {
   patientCreateSchema,
   patientUpdateSchema,
@@ -52,6 +54,23 @@ export async function createPatientAction(data: unknown) {
   const patient = await patientRegistryService.createPatient(organizationId, validData);
   revalidatePath('/patients');
   return patient;
+}
+
+const importBatchSchema = z.array(patientCreateSchema).min(1).max(IMPORT_BATCH_SIZE);
+
+/** Un lot de l'import. Le résultat est renvoyé, jamais levé (message masqué en production). */
+export async function importPatientsAction(rawPatients: unknown): Promise<{ ok: true; created: number; duplicates: number[] } | { ok: false; error: string }> {
+  const { organizationId } = await requireParamedicalContext();
+  const parsed = importBatchSchema.safeParse(rawPatients);
+  if (!parsed.success) return { ok: false, error: 'Certaines lignes sont invalides.' };
+  try {
+    const result = await patientRegistryService.importPatients(organizationId, parsed.data);
+    revalidatePath('/patients');
+    return { ok: true, ...result };
+  } catch (error: unknown) {
+    console.error('[patients] import impossible', error instanceof Error ? error.name : 'unknown');
+    return { ok: false, error: 'L’enregistrement a échoué.' };
+  }
 }
 
 export async function updatePatientAction(patientId: string, data: unknown) {

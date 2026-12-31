@@ -108,6 +108,10 @@ export default function PatientList({ initialData }: PatientListProps) {
             Retrouvez un patient, ouvrez sa fiche ou ajoutez un nouveau dossier.
           </p>
         </div>
+        <div className="flex flex-wrap gap-3">
+        <Link href="/patients/import" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-800 hover:bg-gray-50">
+          Importer une liste
+        </Link>
         <Link
           data-tour="new-patient"
           href="/patients/new"
@@ -116,6 +120,7 @@ export default function PatientList({ initialData }: PatientListProps) {
           <Plus className="w-4 h-4" />
           Nouveau patient
         </Link>
+        </div>
       </div>
 
       {/* Filter Bar */}

@@ -1,7 +1,8 @@
 import { db } from '@/lib/db/server';
 import { patientProfiles, patientRepresentatives, patientRepresentativeLinks } from '@/lib/db/schema';
-import { eq, and, sql, asc, ilike, or, count } from 'drizzle-orm';
+import { eq, and, sql, asc, ilike, inArray, or, count } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
+import { patientKey } from '@/lib/patients/import';
 import {
   PatientProfileDTO,
   PatientRepresentativeDTO,
@@ -271,6 +272,33 @@ export const patientRegistryService = {
       ...inserted,
       sex: inserted.sex as PatientSexCode,
     };
+  },
+
+  /**
+   * Import par lot. Une personne déjà connue (même nom, prénom et date de
+   * naissance, archivés compris) est ignorée et signalée : relancer le même
+   * fichier ne crée jamais de doublon. Une seule transaction par lot.
+   */
+  async importPatients(organizationId: string, input: readonly PatientCreateInput[]): Promise<{ created: number; duplicates: number[] }> {
+    if (input.length === 0) return { created: 0, duplicates: [] };
+    return db.transaction(async (tx) => {
+      // Deux imports simultanés du même cabinet passent l'un après l'autre.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'patient-import:' + organizationId}))`);
+      const known = await tx
+        .select({ birthName: patientProfiles.birthName, usedName: patientProfiles.usedName, firstBirthName: patientProfiles.firstBirthName, birthDate: patientProfiles.birthDate })
+        .from(patientProfiles)
+        .where(and(eq(patientProfiles.organizationId, organizationId), inArray(patientProfiles.birthDate, [...new Set(input.map((patient) => patient.birthDate))])));
+      const keys = new Set(known.flatMap((patient) => [patientKey(patient), ...(patient.usedName ? [patientKey({ ...patient, birthName: patient.usedName })] : [])]));
+      const duplicates: number[] = [];
+      const values = input.flatMap((patient, index) => {
+        const key = patientKey(patient);
+        if (keys.has(key)) { duplicates.push(index); return []; }
+        keys.add(key);
+        return [{ ...patient, id: randomUUID(), organizationId, isActive: true }];
+      });
+      if (values.length > 0) await tx.insert(patientProfiles).values(values);
+      return { created: values.length, duplicates };
+    });
   },
 
   /**
