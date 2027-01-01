@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createSubscriptionCheckout } from '@/lib/stripe/billing';
+import { createBillingPortalSession, createSubscriptionCheckout, hasOngoingSubscription } from '@/lib/stripe/billing';
 import { userService } from '@/lib/services/user.service';
 import { isStripeConfigured } from '@/lib/stripe';
 import { isPaidTier, priceForTier } from '@/lib/stripe/prices';
@@ -38,6 +38,12 @@ export async function POST(req: Request) {
     }
 
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
+
+    // Déjà abonné : l'offre se change dans le portail Stripe, sans second abonnement.
+    if (user.stripeCustomerId && await hasOngoingSubscription(user.stripeCustomerId)) {
+      const portalUrl = await createBillingPortalSession(user.stripeCustomerId, `${baseUrl}/parametres/facturation`);
+      return NextResponse.json({ url: portalUrl });
+    }
 
     const url = await createSubscriptionCheckout(
       user.stripeCustomerId ?? null,

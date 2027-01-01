@@ -30,6 +30,7 @@ export default function BillingPlans({ enabled = true }: { enabled?: boolean }) 
   const { user } = useAuth();
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const subscribed = Boolean(user?.subscriptionTier && user.subscriptionTier !== 'free');
 
   const handleSubscribe = async (tier: string) => {
     if (!user || !enabled) return;
@@ -93,7 +94,7 @@ export default function BillingPlans({ enabled = true }: { enabled?: boolean }) 
                     : 'bg-indigo-600 hover:bg-indigo-700'
                 } disabled:opacity-50`}
               >
-                {loading === plan.id ? 'Chargement...' : user?.subscriptionTier === plan.id ? 'Plan actuel' : 'S\'abonner'}
+                {loading === plan.id ? 'Chargement...' : user?.subscriptionTier === plan.id ? 'Plan actuel' : subscribed ? 'Changer d’offre' : 'S’abonner'}
               </button>
             </div>
           </CardBody>

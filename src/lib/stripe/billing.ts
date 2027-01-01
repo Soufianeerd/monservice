@@ -30,13 +30,19 @@ export async function createSubscriptionCheckout(
   return session.url!;
 }
 
-export async function getSubscription(customerId: string): Promise<Stripe.Subscription | null> {
+/** États où Stripe considère l'abonnement en cours : en ouvrir un second ferait payer deux fois. */
+const ONGOING_STATUSES: ReadonlySet<Stripe.Subscription.Status> = new Set([
+  'active', 'trialing', 'past_due', 'unpaid', 'paused',
+]);
+
+/** Interroge Stripe plutôt que notre base, où un impayé apparaît comme « gratuit ». */
+export async function hasOngoingSubscription(customerId: string): Promise<boolean> {
   const subscriptions = await getStripe().subscriptions.list({
     customer: customerId,
-    status: 'active',
-    limit: 1,
+    status: 'all',
+    limit: 100,
   });
-  return subscriptions.data[0] || null;
+  return subscriptions.data.some(({ status }) => ONGOING_STATUSES.has(status));
 }
 
 export async function createCustomer(
