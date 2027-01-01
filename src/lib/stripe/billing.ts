@@ -22,6 +22,9 @@ export async function createSubscriptionCheckout(
     success_url: successUrl,
     cancel_url: cancelUrl,
     metadata,
+    // Stripe ne recopie pas les métadonnées de la session sur l'abonnement : sans
+    // cette ligne, résiliation et impayé arrivent sans identité de compte.
+    subscription_data: { metadata },
     allow_promotion_codes: true,
   });
   return session.url!;

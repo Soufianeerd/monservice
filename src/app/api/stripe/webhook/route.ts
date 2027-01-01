@@ -2,6 +2,7 @@ import { withWorkerDatabase } from '@/lib/db/worker-context';
 import { NextResponse } from 'next/server';
 import type Stripe from 'stripe';
 import { getStripe, isStripeConfigured } from '@/lib/stripe';
+import { tierForSubscription } from '@/lib/stripe/prices';
 import { invoiceService } from '@/lib/services/invoice.service';
 import { userService } from '@/lib/services/user.service';
 import { stripeEventService } from '@/lib/services/stripe-event.service';
@@ -17,6 +18,26 @@ import { stripeEventService } from '@/lib/services/stripe-event.service';
  *    les droits payants étaient auparavant conservés après une résiliation ;
  *  - `invoice.payment_failed` fait basculer l'abonnement en impayé.
  */
+
+type SubscriptionDetails = { metadata?: Record<string, string> | null } | null;
+
+/**
+ * Métadonnées d'identité de l'objet reçu. Une facture d'abonnement porte celles
+ * de l'abonnement dans `parent.subscription_details` (ou, avant la version
+ * « basil » de l'API, dans `subscription_details`), pas à sa racine.
+ */
+function eventMetadata(event: Stripe.Event): Record<string, string> {
+  const object = event.data.object as {
+    metadata?: Record<string, string> | null;
+    parent?: { subscription_details?: SubscriptionDetails } | null;
+    subscription_details?: SubscriptionDetails;
+  };
+  return {
+    ...object.subscription_details?.metadata,
+    ...object.parent?.subscription_details?.metadata,
+    ...object.metadata,
+  };
+}
 
 export async function POST(req: Request) {
   if (!isStripeConfigured() || !process.env.STRIPE_WEBHOOK_SECRET) {
@@ -43,8 +64,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Signature invalide' }, { status: 400 });
   }
 
-  const object = event.data.object as { metadata?: Record<string, string> };
-  return withWorkerDatabase({ kind: 'stripe', eventId: event.id, subjectId: object.metadata?.invoiceId ?? object.metadata?.userId }, async () => {
+  const metadata = eventMetadata(event);
+  return withWorkerDatabase({ kind: 'stripe', eventId: event.id, subjectId: metadata.invoiceId ?? metadata.userId }, async () => {
   // Idempotence : Stripe rejoue les événements en cas de timeout ou d'erreur.
   const alreadyProcessed = await stripeEventService.markProcessedIfNew(event.id, event.type);
   if (alreadyProcessed) {
@@ -96,7 +117,10 @@ export async function POST(req: Request) {
         if (userId) {
           const active = ['active', 'trialing'].includes(subscription.status);
           await userService.updateSubscriptionFromStripeWebhook(userId, {
-            subscriptionTier: subscription.metadata?.tier ?? 'free',
+            subscriptionTier: tierForSubscription(
+              subscription.items?.data[0]?.price.id,
+              subscription.metadata?.tier,
+            ),
             subscriptionStatus: active ? 'active' : subscription.status,
           });
         }
@@ -111,7 +135,7 @@ export async function POST(req: Request) {
         if (userId) {
           await userService.updateSubscriptionFromStripeWebhook(userId, {
             subscriptionTier: 'free',
-            subscriptionStatus: 'cancelled',
+            subscriptionStatus: 'canceled',
           });
         } else {
           console.error('[stripe] userId manquant sur customer.subscription.deleted', {
@@ -122,13 +146,14 @@ export async function POST(req: Request) {
       }
 
       case 'invoice.payment_failed': {
-        const stripeInvoice = event.data.object as Stripe.Invoice;
-        const userId = stripeInvoice.metadata?.userId;
+        const userId = metadata.userId;
         if (userId) {
           await userService.updateSubscriptionFromStripeWebhook(userId, {
             subscriptionTier: 'free',
             subscriptionStatus: 'past_due',
           });
+        } else {
+          console.error('[stripe] userId manquant sur invoice.payment_failed', { eventId: event.id });
         }
         break;
       }

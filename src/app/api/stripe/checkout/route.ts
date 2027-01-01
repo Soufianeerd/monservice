@@ -2,14 +2,9 @@ import { NextResponse } from 'next/server';
 import { createSubscriptionCheckout } from '@/lib/stripe/billing';
 import { userService } from '@/lib/services/user.service';
 import { isStripeConfigured } from '@/lib/stripe';
+import { isPaidTier, priceForTier } from '@/lib/stripe/prices';
 import { requireProfessional } from '@/lib/auth/session';
 import { toErrorResponse } from '@/lib/utils/api-response';
-
-const PRICE_BY_TIER: Record<string, string | undefined> = {
-  starter: process.env.STRIPE_PRICE_STARTER,
-  pro: process.env.STRIPE_PRICE_PRO,
-  business: process.env.STRIPE_PRICE_BUSINESS,
-};
 
 /**
  * Ouvre une session d'abonnement Stripe pour le professionnel connecté.
@@ -26,13 +21,13 @@ export async function POST(req: Request) {
     const ctx = await requireProfessional();
 
     const body = await req.json().catch(() => null);
-    const tier = typeof body?.tier === 'string' ? body.tier : null;
+    const tier: unknown = body?.tier;
 
-    if (!tier || !(tier in PRICE_BY_TIER)) {
+    if (!isPaidTier(tier)) {
       return NextResponse.json({ error: 'Plan inconnu' }, { status: 400 });
     }
 
-    const priceId = PRICE_BY_TIER[tier];
+    const priceId = priceForTier(tier);
     if (!priceId) {
       return NextResponse.json({ error: 'Plan non configuré côté serveur' }, { status: 503 });
     }
