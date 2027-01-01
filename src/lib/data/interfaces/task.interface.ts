@@ -14,6 +14,8 @@ export interface Task {
   organizationId: string;
   entityType?: TaskEntityType;
   entityId?: string;
+  /** Rendez-vous répété : commun à toute la série. */
+  seriesId?: string | null;
   subtasks?: { id: string; title: string; completed: boolean }[];
   comments?: { id: string; authorId: string; text: string; createdAt: string }[];
   createdAt: string;

@@ -1,17 +1,19 @@
 'use client';
 
+import { useCareVocabulary } from '@/hooks/useCareVocabulary';
+import { announceGuideSaved } from '@/components/onboarding/definitions/workflows';
+
 import React, { useState, useEffect, useTransition } from 'react';
 import {
   SchedulingBootstrapDTO,
   SchedulingPatientOptionDTO,
-  AppointmentDTO,
 } from '@/lib/scheduling/types';
 import {
-  createAppointmentAction,
-  rescheduleAppointmentAction,
+  saveAppointmentAction,
   searchPatientsAction,
 } from '@/app/actions/scheduling.actions';
 import { getCurrentLocalDateInTimezone } from '@/lib/scheduling/availability';
+import { describeSkipped, formatSessionDate, MAX_SERIES_SESSIONS, seriesDates, type SkippedSession } from '@/lib/scheduling/series';
 
 interface Props {
   bootstrap: SchedulingBootstrapDTO;
@@ -26,7 +28,7 @@ interface Props {
     localDate?: string;
     localStartTime?: string;
   };
-  onSuccess: (appointment: AppointmentDTO) => void;
+  onSuccess: () => void;
   onCancel: () => void;
 }
 
@@ -36,6 +38,7 @@ export function AppointmentForm({
   onSuccess,
   onCancel,
 }: Props) {
+  const t = useCareVocabulary();
   const isReschedule = Boolean(initialData?.appointmentId);
 
   // Form Fields
@@ -70,6 +73,15 @@ export function AppointmentForm({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SchedulingPatientOptionDTO[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+
+  // Répétition : 0 = une seule séance.
+  const [everyWeeks, setEveryWeeks] = useState(0);
+  const [sessionCount, setSessionCount] = useState('10');
+  const [report, setReport] = useState<{ createdCount: number; skipped: SkippedSession[] } | null>(null);
+  const plannedCount = Number(sessionCount);
+  const lastDate = everyWeeks > 0 && localDate && Number.isInteger(plannedCount) && plannedCount >= 2 && plannedCount <= MAX_SERIES_SESSIONS
+    ? seriesDates(localDate, { everyWeeks, count: plannedCount }).at(-1) ?? null
+    : null;
 
   // Submission State
   const [isPending, startTransition] = useTransition();
@@ -129,45 +141,41 @@ export function AppointmentForm({
     setErrorMessage(null);
 
     if (!patientId) {
-      setErrorMessage('Veuillez sélectionner un patient');
+      setErrorMessage(t('Veuillez sélectionner un patient'));
       return;
     }
 
     startTransition(async () => {
       try {
-        if (isReschedule && initialData?.appointmentId) {
-          const updated = await rescheduleAppointmentAction({
-            appointmentId: initialData.appointmentId,
-            patientId,
-            practitionerId,
-            appointmentTypeId,
-            locationId,
-            roomId: roomId || null,
-            localDate,
-            localStartTime,
-          });
-          onSuccess(updated);
-        } else {
-          const created = await createAppointmentAction({
-            patientId,
-            practitionerId,
-            appointmentTypeId,
-            locationId,
-            roomId: roomId || null,
-            localDate,
-            localStartTime,
-          });
-          onSuccess(created);
+        const appointment = { patientId, practitionerId, appointmentTypeId, locationId, roomId: roomId || null, localDate, localStartTime };
+        const result = isReschedule && initialData?.appointmentId
+          ? await saveAppointmentAction({ ...appointment, appointmentId: initialData.appointmentId })
+          : await saveAppointmentAction(appointment, everyWeeks > 0 ? { everyWeeks, count: plannedCount } : null);
+        if (!result.ok) {
+          setErrorMessage(result.error);
+          return;
         }
-      } catch (err: unknown) {
-        if (err instanceof Error) {
-          setErrorMessage(err.message);
-        } else {
-          setErrorMessage('Une erreur est survenue lors de l’enregistrement de la séance.');
-        }
+        announceGuideSaved(result.createdCount > 1 ? 'Les rendez-vous sont enregistrés.' : 'Le rendez-vous est enregistré.');
+        if (result.skipped.length > 0) setReport(result);
+        else onSuccess();
+      } catch {
+        setErrorMessage('Connexion interrompue. Vérifiez l’agenda avant de recommencer.');
       }
     });
   };
+
+  if (report) {
+    return (
+      <div data-testid="series-report" className="w-full max-w-xl rounded-2xl border border-gray-100 bg-white p-6 shadow-xl">
+        <h3 className="text-xl font-bold text-gray-900">{report.createdCount} rendez-vous {report.createdCount > 1 ? 'enregistrés' : 'enregistré'}</h3>
+        <p className="mt-3 text-sm text-gray-700">{report.skipped.length > 1 ? 'Ces dates n’ont pas été réservées, à placer à la main :' : 'Cette date n’a pas été réservée, à placer à la main :'}</p>
+        <ul className="mt-2 max-h-64 list-disc space-y-1 overflow-y-auto pl-5 text-sm text-gray-900">
+          {describeSkipped(report.skipped).map((line) => <li key={line}>{line}</li>)}
+        </ul>
+        <button type="button" onClick={onSuccess} className="mt-6 min-h-11 w-full rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700">Voir l’agenda</button>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-xl border border-gray-100">
@@ -179,15 +187,15 @@ export function AppointmentForm({
       </p>
 
       {errorMessage && (
-        <div className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
+        <div role="alert" className="mb-4 p-4 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm">
           {errorMessage}
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form data-guide-form="rendez-vous" onSubmit={handleSubmit} className="space-y-4">
         {/* PATIENT SEARCH */}
         <div>
-          <label className="block text-sm font-medium text-gray-700">Patient *</label>
+          <label className="block text-sm font-medium text-gray-700">{t("Patient *")}</label>
           {selectedPatientDisplay ? (
             <div className="mt-1 flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-lg">
               <span className="text-sm font-semibold text-blue-900">{selectedPatientDisplay}</span>
@@ -238,8 +246,8 @@ export function AppointmentForm({
         {/* LOCATION & PRACTITIONER */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700">Lieu de consultation *</label>
-            <select
+            <label htmlFor="fld-8ca1897c" className="block text-sm font-medium text-gray-700">Lieu de consultation *</label>
+            <select id="fld-8ca1897c"
               value={locationId}
               onChange={(e) => {
                 setLocationId(e.target.value);
@@ -256,8 +264,8 @@ export function AppointmentForm({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">Praticien *</label>
-            <select
+            <label htmlFor="fld-b49c0487" className="block text-sm font-medium text-gray-700">Praticien *</label>
+            <select id="fld-b49c0487"
               value={practitionerId}
               onChange={(e) => setPractitionerId(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-blue-500"
@@ -274,8 +282,8 @@ export function AppointmentForm({
         {/* TYPE & ROOM */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700">Type de séance *</label>
-            <select
+            <label htmlFor="fld-7a05dd4e" className="block text-sm font-medium text-gray-700">Type de séance *</label>
+            <select id="fld-7a05dd4e"
               value={appointmentTypeId}
               onChange={(e) => setAppointmentTypeId(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-blue-500"
@@ -289,8 +297,8 @@ export function AppointmentForm({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">Salle (optionnel)</label>
-            <select
+            <label htmlFor="fld-e7cde095" className="block text-sm font-medium text-gray-700">Salle (optionnel)</label>
+            <select id="fld-e7cde095"
               value={roomId}
               onChange={(e) => setRoomId(e.target.value)}
               className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-blue-500"
@@ -308,8 +316,8 @@ export function AppointmentForm({
         {/* DATE & TIME */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700">Date locale *</label>
-            <input
+            <label htmlFor="fld-432c9e4b" className="block text-sm font-medium text-gray-700">Date locale *</label>
+            <input id="fld-432c9e4b"
               type="date"
               required
               value={localDate}
@@ -319,8 +327,8 @@ export function AppointmentForm({
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700">Heure de début *</label>
-            <input
+            <label htmlFor="fld-402bc457" className="block text-sm font-medium text-gray-700">Heure de début *</label>
+            <input id="fld-402bc457"
               type="time"
               required
               value={localStartTime}
@@ -329,6 +337,32 @@ export function AppointmentForm({
             />
           </div>
         </div>
+
+        {/* RÉPÉTITION */}
+        {!isReschedule && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="appointment-repeat" className="block text-sm font-medium text-gray-700">Répéter</label>
+              <select id="appointment-repeat" value={everyWeeks} onChange={(e) => setEveryWeeks(Number(e.target.value))}
+                className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-blue-500">
+                <option value={0}>Une seule séance</option>
+                <option value={1}>Chaque semaine</option>
+                <option value={2}>Toutes les 2 semaines</option>
+                <option value={3}>Toutes les 3 semaines</option>
+                <option value={4}>Toutes les 4 semaines</option>
+              </select>
+            </div>
+            {everyWeeks > 0 && (
+              <div>
+                <label htmlFor="appointment-count" className="block text-sm font-medium text-gray-700">Nombre de séances</label>
+                <input id="appointment-count" type="number" inputMode="numeric" required min={2} max={MAX_SERIES_SESSIONS} step={1} value={sessionCount}
+                  onChange={(e) => setSessionCount(e.target.value)}
+                  className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-blue-500" />
+              </div>
+            )}
+            {lastDate && <p className="text-sm text-gray-600 sm:col-span-2">Du {formatSessionDate(localDate)} au {formatSessionDate(lastDate)}, à {localStartTime}.</p>}
+          </div>
+        )}
 
         {/* RECAP SUMMARY */}
         {selectedType && (
@@ -341,7 +375,7 @@ export function AppointmentForm({
             </div>
             {(selectedType.bufferBeforeMinutes > 0 || selectedType.bufferAfterMinutes > 0) && (
               <div className="flex justify-between text-gray-500">
-                <span>Plage d&apos;occupation praticien (buffers inclus) :</span>
+                <span>Temps réservé au praticien, préparation et pause incluses :</span>
                 <span>
                   +{selectedType.bufferBeforeMinutes}m avant / +{selectedType.bufferAfterMinutes}m après
                 </span>
@@ -363,7 +397,7 @@ export function AppointmentForm({
             disabled={isPending || !patientId}
             className="px-4 py-2 rounded-lg bg-blue-600 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            {isPending ? 'Enregistrement...' : isReschedule ? 'Replanifier' : 'Confirmer le rendez-vous'}
+            {isPending ? 'Enregistrement...' : isReschedule ? 'Replanifier' : everyWeeks > 0 ? 'Confirmer les rendez-vous' : 'Confirmer le rendez-vous'}
           </button>
         </div>
       </form>

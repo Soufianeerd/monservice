@@ -1,7 +1,6 @@
 import { db } from '@/lib/db/server';
 import {
   appointments,
-  appointmentTypes,
   practiceLocations,
   practiceRooms,
   practicePractitioners,
@@ -11,9 +10,10 @@ import {
   organizations,
   appointmentReminderDeliveries,
 } from '@/lib/db/schema';
-import { eq, and, gte, lte, sql, inArray } from 'drizzle-orm';
+import { eq, and, gte, lte } from 'drizzle-orm';
 import { createHash, randomUUID } from 'crypto';
 import { sendEmail, isEmailConfigured } from '@/lib/email';
+import { escapeHtml } from '@/lib/email/templates';
 import { REMINDER_OFFSETS_MINUTES } from '@/lib/reminders/types';
 
 export interface ProcessRemindersResult {
@@ -21,6 +21,24 @@ export interface ProcessRemindersResult {
   sent: number;
   skipped: number;
   errors: number;
+}
+
+/** Fenêtre d'un passage. Plus large qu'une heure : la tâche passe chaque heure, parfois en retard. */
+export function reminderWindow(offsetMinutes: number, now: Date): { start: Date; end: Date } {
+  const marginMinutes = offsetMinutes >= 1440 ? 45 : 35;
+  return {
+    start: new Date(now.getTime() + (offsetMinutes - marginMinutes) * 60_000),
+    end: new Date(now.getTime() + (offsetMinutes + marginMinutes) * 60_000),
+  };
+}
+
+/** Jour du rendez-vous vu depuis son fuseau : « aujourd’hui », « demain » ou la date. */
+export function reminderDayLabel(now: Date, startsAt: Date, timeZone: string): string {
+  const day = (date: Date) => Date.parse(new Intl.DateTimeFormat('en-CA', { timeZone }).format(date));
+  const days = Math.round((day(startsAt) - day(now)) / 86_400_000);
+  if (days === 0) return 'aujourd’hui';
+  if (days === 1) return 'demain';
+  return `le ${new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone }).format(startsAt)}`;
 }
 
 export class AppointmentReminderService {
@@ -41,10 +59,7 @@ export class AppointmentReminderService {
     };
 
     for (const offsetMinutes of REMINDER_OFFSETS_MINUTES) {
-      // Calcul de la fenêtre temporelle autour de l'offset (ex: 24h +/- 30min, 2h +/- 15min)
-      const windowMarginMinutes = offsetMinutes >= 1440 ? 45 : 20;
-      const windowStart = new Date(now.getTime() + (offsetMinutes - windowMarginMinutes) * 60 * 1000);
-      const windowEnd = new Date(now.getTime() + (offsetMinutes + windowMarginMinutes) * 60 * 1000);
+      const { start: windowStart, end: windowEnd } = reminderWindow(offsetMinutes, now);
 
       const conditions = [
         eq(appointments.status, 'scheduled'),
@@ -58,13 +73,12 @@ export class AppointmentReminderService {
 
       const matchingAppointments = await db
         .select({
-          appointment: appointments,
-          patient: patientProfiles,
-          type: appointmentTypes,
-          location: practiceLocations,
-          room: practiceRooms,
-          practitioner: practicePractitioners,
-          org: organizations,
+          appointment: { id: appointments.id, organizationId: appointments.organizationId, startsAt: appointments.startsAt, timezone: appointments.timezone },
+          patient: { id: patientProfiles.id, email: patientProfiles.email, usedFirstName: patientProfiles.usedFirstName, firstBirthName: patientProfiles.firstBirthName, usedName: patientProfiles.usedName, birthName: patientProfiles.birthName },
+          location: { name: practiceLocations.name, address: practiceLocations.address, city: practiceLocations.city },
+          room: { name: practiceRooms.name },
+          practitioner: { displayName: practicePractitioners.displayName },
+          org: { name: organizations.name, email: organizations.email },
         })
         .from(appointments)
         .innerJoin(
@@ -72,13 +86,6 @@ export class AppointmentReminderService {
           and(
             eq(patientProfiles.id, appointments.patientId),
             eq(patientProfiles.organizationId, appointments.organizationId),
-          ),
-        )
-        .innerJoin(
-          appointmentTypes,
-          and(
-            eq(appointmentTypes.id, appointments.appointmentTypeId),
-            eq(appointmentTypes.organizationId, appointments.organizationId),
           ),
         )
         .innerJoin(
@@ -116,7 +123,7 @@ export class AppointmentReminderService {
           // Check for active representative with billing or legal contact
           const repLinks = await db
             .select({
-              rep: patientRepresentatives,
+              rep: { email: patientRepresentatives.email, firstName: patientRepresentatives.firstName, lastName: patientRepresentatives.lastName },
             })
             .from(patientRepresentativeLinks)
             .innerJoin(
@@ -192,36 +199,34 @@ export class AppointmentReminderService {
           continue;
         }
 
-        // 4. Format appointment info
-        const dateStr = new Intl.DateTimeFormat('fr-FR', {
-          dateStyle: 'full',
-          timeStyle: 'short',
-          timeZone: row.appointment.timezone || 'Europe/Paris',
-        }).format(new Date(row.appointment.startsAt));
-
-        const reminderLabel = offsetMinutes >= 1440 ? 'demain' : 'dans 2 heures';
-        const subject = `Rappel : votre rendez-vous ${reminderLabel} - ${row.org.name}`;
+        // 4. Message volontairement neutre : le type de séance peut révéler un
+        // état de santé et n'a pas sa place dans un e-mail.
+        const timeZone = row.appointment.timezone || 'Europe/Paris';
+        const startsAt = new Date(row.appointment.startsAt);
+        const dateStr = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'full', timeStyle: 'short', timeZone }).format(startsAt);
+        const dayLabel = reminderDayLabel(now, startsAt, timeZone);
+        const subject = `Rappel : votre rendez-vous ${dayLabel} - ${row.org.name}`;
         const locationDetails = [row.location.name, row.location.address, row.location.city, row.room?.name]
           .filter(Boolean)
           .join(', ');
+        const contact = row.org.email ? 'répondez à cet e-mail au plus vite' : 'prévenez votre praticien au plus vite';
 
         const html = `
           <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 600px; margin: 0 auto;">
             <h2 style="color: #0f766e;">Rappel de votre rendez-vous</h2>
-            <p>Bonjour ${recipientName},</p>
-            <p>Nous vous rappelons votre rendez-vous médical / de soin prévu ${reminderLabel} :</p>
-            <div style="background-color: #f8fafc; border-left: 4px solid #0f766e; padding: 16px; margin: 20px 0; border-radius: 4px;">
-              <p style="margin: 0 0 8px 0;"><strong>Date & Heure :</strong> ${dateStr}</p>
-              <p style="margin: 0 0 8px 0;"><strong>Type de soin :</strong> ${row.type.name}</p>
-              <p style="margin: 0 0 8px 0;"><strong>Praticien :</strong> ${row.practitioner.displayName}</p>
-              <p style="margin: 0;"><strong>Lieu :</strong> ${locationDetails}</p>
+            <p>Bonjour ${escapeHtml(recipientName)},</p>
+            <p>Nous vous rappelons votre rendez-vous prévu ${dayLabel} :</p>
+            <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; padding: 16px; margin: 20px 0; border-radius: 4px;">
+              <p style="margin: 0 0 8px 0;"><strong>Date et heure :</strong> ${dateStr}</p>
+              <p style="margin: 0 0 8px 0;"><strong>Praticien :</strong> ${escapeHtml(row.practitioner.displayName)}</p>
+              <p style="margin: 0;"><strong>Lieu :</strong> ${escapeHtml(locationDetails)}</p>
             </div>
-            <p style="color: #64748b; font-size: 14px;">En cas d'empêchement, merci de prévenir votre praticien au plus vite.</p>
-            <p style="margin-top: 24px; color: #334155;">Bien cordialement,<br /><strong>${row.org.name}</strong></p>
+            <p style="color: #64748b; font-size: 14px;">En cas d'empêchement, ${contact}.</p>
+            <p style="margin-top: 24px; color: #334155;">Bien cordialement,<br /><strong>${escapeHtml(row.org.name)}</strong></p>
           </div>
         `;
 
-        const text = `Bonjour ${recipientName},\n\nNous vous rappelons votre rendez-vous prévu ${reminderLabel} le ${dateStr}.\nSoin : ${row.type.name}\nPraticien : ${row.practitioner.displayName}\nLieu : ${locationDetails}\n\nCordialement,\n${row.org.name}`;
+        const text = `Bonjour ${recipientName},\n\nNous vous rappelons votre rendez-vous prévu ${dayLabel}.\nDate et heure : ${dateStr}\nPraticien : ${row.practitioner.displayName}\nLieu : ${locationDetails}\n\nEn cas d'empêchement, ${contact}.\n\nCordialement,\n${row.org.name}`;
 
         try {
           const sendResult = await sendEmail({
@@ -229,7 +234,12 @@ export class AppointmentReminderService {
             subject,
             html,
             text,
+            onBehalfOf: row.org.name,
+            ...(row.org.email ? { replyTo: row.org.email } : {}),
+            tag: 'appointment.reminder',
           });
+          // `sendEmail` signale un refus sans lever d'erreur.
+          if (!sendResult.sent) throw new Error(sendResult.error || 'Envoi refusé');
 
           await db
             .update(appointmentReminderDeliveries)
@@ -241,7 +251,7 @@ export class AppointmentReminderService {
             .where(eq(appointmentReminderDeliveries.id, deliveryId));
 
           result.sent++;
-        } catch (err) {
+        } catch {
           result.errors++;
           console.error('[AppointmentReminderService] Error sending reminder for appointment ID:', row.appointment.id);
 

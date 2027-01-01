@@ -1,7 +1,9 @@
 import { Document, Page, Text, View, StyleSheet, Image } from '@react-pdf/renderer';
 import type { Invoice, Organization } from '@/lib/data/interfaces';
 import { legalService } from '@/lib/services/legal.service';
+import { issuerFooterLine, issuerLegalLines, issuerPostalLine } from '@/lib/legal/issuer';
 import { calculateDocumentTotals } from '@/lib/services/billing-calculator';
+import { groupLinesBySection, UNASSIGNED_SECTION_TITLE } from '@/lib/billing/section-lines';
 
 const styles = StyleSheet.create({
   page: { padding: 36, fontSize: 9, fontFamily: 'Helvetica', color: '#1f2937' },
@@ -94,7 +96,7 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
   );
 
   const sections = quote.sections || [];
-  const lines = quote.lines || [];
+  const lines: NonNullable<QuotePDFProps['quote']['lines']>[number][] = quote.lines || [];
 
   return (
     <Document>
@@ -105,12 +107,12 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
             <Text style={styles.companyTitle}>{organization.name}</Text>
             {organization.address && <Text style={styles.partyText}>{organization.address}</Text>}
             <Text style={styles.partyText}>
-              {[organization.zipCode, organization.city].filter(Boolean).join(' ')}
+              {issuerPostalLine(organization)}
             </Text>
             {organization.country && <Text style={styles.partyText}>{organization.country}</Text>}
             {organization.email && <Text style={styles.partyText}>Email : {organization.email}</Text>}
             {organization.phone && <Text style={styles.partyText}>Tél : {organization.phone}</Text>}
-            {organization.taxId && <Text style={styles.partyText}>N° TVA : {organization.taxId}</Text>}
+            {issuerLegalLines(organization).map((line) => <Text key={line} style={styles.partyText}>{line}</Text>)}
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.docTitle}>DEVIS</Text>
@@ -182,20 +184,19 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
 
           {/* Group by section if present */}
           {sections.length > 0 ? (
-            sections
-              .filter((s) => s.isSelected)
-              .map((section) => {
-                const sectionLines = lines.filter((l) => l.sectionId === section.id);
+            groupLinesBySection(sections, lines)
+              .filter(({ section }) => !section || section.isSelected)
+              .map(({ key, section, lines: sectionLines }) => {
                 const sectionKindLabel =
-                  section.kind === 'lot' ? 'Lot' : section.kind === 'tranche' ? 'Tranche' : 'Section';
+                  section?.kind === 'lot' ? 'Lot' : section?.kind === 'tranche' ? 'Tranche' : 'Section';
 
                 return (
-                  <View key={section.id}>
+                  <View key={key}>
                     <View style={styles.sectionHeader}>
                       <Text style={styles.sectionTitle}>
-                        {sectionKindLabel} : {section.title}
+                        {section ? `${sectionKindLabel} : ${section.title}` : UNASSIGNED_SECTION_TITLE}
                       </Text>
-                      {section.isOptional && (
+                      {section?.isOptional && (
                         <Text style={{ fontSize: 8, color: '#4338ca' }}>(Option retenue)</Text>
                       )}
                     </View>
@@ -338,7 +339,7 @@ export async function QuotePDF({ quote, organization, client, site }: QuotePDFPr
           <Text>{mentions.validity}</Text>
           <Text>{mentions.acceptance}</Text>
           <Text style={{ marginTop: 2 }}>
-            {organization.name} - SIREN / N° TVA : {organization.taxId || 'N/A'} - Devis N° {quote.number}
+            {issuerFooterLine(organization, `Devis N° ${quote.number}`)}
           </Text>
         </View>
       </Page>

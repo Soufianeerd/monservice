@@ -1,4 +1,5 @@
 'use client';
+import { confirmTaskDeletion } from '@/components/crm/confirm-task-deletion';
 
 import * as taskActions from '@/app/actions/task.actions';
 import { useState, useEffect } from 'react';
@@ -37,8 +38,10 @@ export default function TaskDetailPage() {
   }, [params.id, currentUser, router]);
 
   const handleDelete = async () => {
-    if (!window.confirm("Êtes-vous sûr de vouloir supprimer cette tâche ?") || !currentUser?.organizationId) return;
-    await taskActions.deleteAction(params.id as string, currentUser.organizationId);
+    if (!task || !currentUser?.organizationId) return;
+    const choice = await confirmTaskDeletion(task);
+    if (!choice) return;
+    await taskActions.deleteAction(task.id, currentUser.organizationId, choice);
     router.push('/tasks');
   };
 
@@ -95,7 +98,8 @@ export default function TaskDetailPage() {
             <div className="bg-white px-4 py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
               <dt className="text-sm font-medium text-gray-500">Date d&apos;échéance</dt>
               <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
-                {task.dueDate ? new Intl.DateTimeFormat('fr-FR').format(new Date(task.dueDate)) : '-'}
+                {task.seriesId && <span className="mr-2 rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-800">Se répète</span>}
+                {task.dueDate ? new Intl.DateTimeFormat('fr-FR', task.dueDate.includes('T') ? { dateStyle: 'short', timeStyle: 'short' } : {}).format(new Date(task.dueDate)) : '-'}
               </dd>
             </div>
           </dl>

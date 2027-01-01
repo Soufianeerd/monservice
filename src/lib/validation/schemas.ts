@@ -1,20 +1,26 @@
 import { z } from 'zod';
 
 // Client Schema
+// Mêmes champs que le formulaire (`utils/validation`) : l'e-mail est facultatif.
+const optionalEmail = z.union([z.string().email("Email invalide"), z.literal('')]).optional();
 export const clientSchema = z.object({
-  type: z.enum(['individual', 'company']),
-  name: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
-  email: z.string().email("Email invalide"),
+  name: z.string().trim().min(1, "Le nom est requis"),
+  email: optionalEmail,
   phone: z.string().optional(),
   company: z.string().optional(),
   address: z.string().optional(),
   city: z.string().optional(),
-  postalCode: z.string().optional(),
+  zipCode: z.string().optional(),
   country: z.string().optional(),
-  siret: z.string().optional(),
-  vatNumber: z.string().optional(),
+  website: z.string().optional(),
+  industry: z.string().optional(),
+  customIndustry: z.string().optional(),
+  contactFirstName: z.string().optional(),
+  contactLastName: z.string().optional(),
+  contactEmail: optionalEmail,
+  contactPhone: z.string().optional(),
+  contactPosition: z.string().optional(),
   notes: z.string().optional(),
-  status: z.enum(['lead', 'active', 'inactive']).default('lead'),
   organizationId: z.string().min(1, "Organization ID requis")
 });
 
@@ -169,18 +175,34 @@ export const organizationUpdateSchema = z
     legalNotice: z.string().max(2000).optional(),
     paymentTerms: z.string().max(2000).optional(),
     bankDetails: z.string().max(500).optional(),
+    legalForm: z.string().trim().max(80).nullable().optional(),
+    // Saisie libre (espaces, minuscules), stockage normalisé : contrôlé aussi en base (0022).
+    siret: z.string().transform((value) => value.replace(/\s/g, '')).pipe(z.string().regex(/^[0-9]{14}$/, 'Le SIRET compte 14 chiffres')).nullable().optional(),
+    vatNumber: z.string().transform((value) => value.replace(/\s/g, '').toUpperCase()).pipe(z.string().regex(/^[A-Z]{2}[A-Z0-9]{2,13}$/, 'Numéro de TVA invalide (ex. FR12345678901)')).nullable().optional(),
+    vatExempt: z.boolean().optional(),
+    iban: z.string().transform((value) => value.replace(/\s/g, '').toUpperCase()).pipe(z.string().regex(/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/, 'IBAN invalide')).nullable().optional(),
+    bic: z.string().transform((value) => value.replace(/\s/g, '').toUpperCase()).pipe(z.string().regex(/^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/, 'BIC invalide')).nullable().optional(),
   })
   .strict();
 
 /**
- * Politique de mot de passe.
- *
- * Alignée sur NIST SP 800-63B : la longueur prime sur la complexité
- * arbitraire. 8 caractères minimum, pas d'expiration forcée.
+ * Politique de mot de passe des nouveaux comptes, alignée sur la recommandation
+ * de la CNIL (délibération 2022-100) pour un mot de passe seul : au moins 12
+ * caractères mêlant majuscules, minuscules, chiffres et caractères spéciaux.
+ * Les règles sont exposées dans PASSWORD_REQUIREMENTS pour l'affichage en direct.
  */
+export const PASSWORD_MIN_LENGTH = 12;
+export const PASSWORD_REQUIREMENTS = [
+  { id: 'length', label: `${PASSWORD_MIN_LENGTH} caractères minimum`, test: (value: string) => value.length >= PASSWORD_MIN_LENGTH },
+  { id: 'lower', label: 'une minuscule', test: (value: string) => /[a-z]/.test(value) },
+  { id: 'upper', label: 'une majuscule', test: (value: string) => /[A-Z]/.test(value) },
+  { id: 'digit', label: 'un chiffre', test: (value: string) => /[0-9]/.test(value) },
+  { id: 'special', label: 'un caractère spécial', test: (value: string) => /[^a-zA-Z0-9]/.test(value) },
+] as const;
+
 export const passwordSchema = z
   .string()
-  .min(8, 'Le mot de passe doit contenir au moins 8 caractères')
+  .min(PASSWORD_MIN_LENGTH, `Le mot de passe doit contenir au moins ${PASSWORD_MIN_LENGTH} caractères`)
   .regex(/[a-z]/, 'Le mot de passe doit contenir au moins une lettre minuscule')
   .regex(/[A-Z]/, 'Le mot de passe doit contenir au moins une lettre majuscule')
   .regex(/[0-9]/, 'Le mot de passe doit contenir au moins un chiffre')
@@ -189,11 +211,13 @@ export const passwordSchema = z
 
 import { PARAMEDICAL_PROFESSION_CODES, isParamedicalProfessionCode } from '@/lib/workspaces/paramedical/professions';
 import { FIELD_SERVICE_PROFESSION_CODES, isFieldServiceProfessionCode } from '@/lib/workspaces/field-service/professions';
+import { GENERIC_PROFESSION_CODES, isGenericProfessionCode } from '@/lib/workspaces/generic/professions';
 import { REGISTRATION_SECTOR_CODES } from '@/lib/registration/options';
 
 export const ALL_REGISTRATION_PROFESSION_CODES = [
   ...PARAMEDICAL_PROFESSION_CODES,
   ...FIELD_SERVICE_PROFESSION_CODES,
+  ...GENERIC_PROFESSION_CODES,
 ] as const;
 
 export type RegistrationProfessionCode = typeof ALL_REGISTRATION_PROFESSION_CODES[number];
@@ -274,6 +298,20 @@ export const registerSchema = z
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             message: "Le métier sélectionné n'est pas valide pour le secteur BTP & services techniques",
+            path: ['profession'],
+          });
+        }
+      } else if (data.sector === 'freelance') {
+        if (!data.profession) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Veuillez sélectionner votre métier',
+            path: ['profession'],
+          });
+        } else if (!isGenericProfessionCode(data.profession)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: "Le métier sélectionné n'est pas valide pour ce secteur",
             path: ['profession'],
           });
         }

@@ -1,20 +1,18 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import { useCareVocabulary } from '@/hooks/useCareVocabulary';
+import { announceGuideSaved } from '@/components/onboarding/definitions/workflows';
+import { useClientAccess } from '@/components/layout/ClientAccessContext';
+
+import React, { useState } from 'react';
 import {
   grantPatientPortalAccessAction,
   revokePatientPortalAccessAction,
-  listPatientPortalAccessAction,
   assignQuestionnaireToPatientAction,
-  listPatientQuestionnairesAction,
 } from '@/app/actions/patient-portal.actions';
 import {
   createPatientInvoiceAction,
-  listPatientInvoicesAction,
 } from '@/app/actions/patient-billing.actions';
-import {
-  listClinicalFormTemplatesAction,
-} from '@/app/actions/clinical-record.actions';
 import type {
   PatientPortalAccessDTO,
   PatientQuestionnaireAssignmentDTO,
@@ -36,30 +34,43 @@ import {
   Send,
 } from 'lucide-react';
 
+/** Lu par la page : des lectures par actions serveur s'exécutent une par une et retardent l'enregistrement suivant. */
+export interface PatientRelatedData {
+  accesses: PatientPortalAccessDTO[];
+  questionnaires: PatientQuestionnaireAssignmentDTO[];
+  invoices: PatientInvoiceDTO[];
+  templates: ClinicalFormTemplateDTO[];
+}
+
 export default function PatientPortalAndBillingSection({
   patientDetail,
+  related,
 }: {
   patientDetail: PatientDetailDTO;
+  related: PatientRelatedData;
 }) {
+  const t = useCareVocabulary();
   const { patient, representatives } = patientDetail;
-  const [activeTab, setActiveTab] = useState<'portal' | 'questionnaires' | 'billing'>('portal');
+  // V1 : pas de compte patient, donc ni portail ni questionnaire à remplir en ligne.
+  const portalOpen = useClientAccess();
+  const [activeTab, setActiveTab] = useState<'portal' | 'questionnaires' | 'billing'>(portalOpen ? 'portal' : 'billing');
 
   // Portal Access state
-  const [accessList, setAccessList] = useState<PatientPortalAccessDTO[]>([]);
+  const [accessList, setAccessList] = useState(related.accesses);
   const [portalEmail, setPortalEmail] = useState(patient.email || '');
   const [selectedRepId, setSelectedRepId] = useState<string>('');
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [portalError, setPortalError] = useState<string | null>(null);
 
   // Questionnaire assignment state
-  const [assignments, setAssignments] = useState<PatientQuestionnaireAssignmentDTO[]>([]);
-  const [templates, setTemplates] = useState<ClinicalFormTemplateDTO[]>([]);
+  const [assignments, setAssignments] = useState(related.questionnaires);
+  const { templates } = related;
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [loadingQuestionnaires, setLoadingQuestionnaires] = useState(false);
   const [questionnaireError, setQuestionnaireError] = useState<string | null>(null);
 
   // Billing state
-  const [invoices, setInvoices] = useState<PatientInvoiceDTO[]>([]);
+  const [invoices, setInvoices] = useState(related.invoices);
   const [loadingBilling, setLoadingBilling] = useState(false);
   const [invoiceDescription, setInvoiceDescription] = useState('Consultation & Séance de soins');
   const [invoiceAmount, setInvoiceAmount] = useState('50');
@@ -71,26 +82,14 @@ export default function PatientPortalAndBillingSection({
   });
   const [billingError, setBillingError] = useState<string | null>(null);
 
-  // Load data on mount
-  useEffect(() => {
-    async function loadAll() {
-      try {
-        const [accessData, questionnaireData, invoiceData, templateData] = await Promise.all([
-          listPatientPortalAccessAction(patient.id).catch(() => []),
-          listPatientQuestionnairesAction(patient.id).catch(() => []),
-          listPatientInvoicesAction(patient.id).catch(() => []),
-          listClinicalFormTemplatesAction().catch(() => []),
-        ]);
-        setAccessList(accessData);
-        setAssignments(questionnaireData);
-        setInvoices(invoiceData);
-        setTemplates(templateData);
-      } catch (e) {
-        console.error('Error loading portal/billing data', e);
-      }
-    }
-    loadAll();
-  }, [patient.id]);
+  // Page actualisée (forfait vendu, facture réglée…) : reprendre les données du serveur.
+  const [seen, setSeen] = useState(related);
+  if (seen !== related) {
+    setSeen(related);
+    setAccessList(related.accesses);
+    setAssignments(related.questionnaires);
+    setInvoices(related.invoices);
+  }
 
   // Grant access
   const handleGrantAccess = async (e: React.FormEvent) => {
@@ -166,6 +165,7 @@ export default function PatientPortalAndBillingSection({
         ],
       });
       setInvoices((prev) => [newInv, ...prev]);
+      announceGuideSaved(t('La facture patient est enregistrée.'));
     } catch (err: unknown) {
       setBillingError(err instanceof Error ? err.message : 'Erreur lors de la création de la facture');
     } finally {
@@ -177,7 +177,7 @@ export default function PatientPortalAndBillingSection({
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-sm mt-6">
       {/* Tab Header */}
       <div className="flex border-b border-slate-200 bg-slate-50/70 p-1">
-        <button
+        {portalOpen && <button
           onClick={() => setActiveTab('portal')}
           className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'portal'
@@ -187,9 +187,9 @@ export default function PatientPortalAndBillingSection({
         >
           <KeyRound className="w-4 h-4 text-teal-600" />
           Portail & Accès Patient ({accessList.filter((a) => a.isActive).length})
-        </button>
+        </button>}
 
-        <button
+        {portalOpen && <button
           onClick={() => setActiveTab('questionnaires')}
           className={`flex-1 py-2.5 px-4 text-xs font-semibold rounded-xl transition-all flex items-center justify-center gap-2 ${
             activeTab === 'questionnaires'
@@ -199,7 +199,7 @@ export default function PatientPortalAndBillingSection({
         >
           <FileCheck className="w-4 h-4 text-amber-600" />
           Questionnaires assignés ({assignments.length})
-        </button>
+        </button>}
 
         <button
           onClick={() => setActiveTab('billing')}
@@ -218,11 +218,11 @@ export default function PatientPortalAndBillingSection({
         {/* ========================================== */}
         {/* TAB 1: PORTAL ACCESS */}
         {/* ========================================== */}
-        {activeTab === 'portal' && (
+        {portalOpen && activeTab === 'portal' && (
           <div className="space-y-6">
             <div className="flex justify-between items-center">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Accès Portail Santé Patient</h3>
+                <h3 className="text-base font-bold text-slate-900">{t("Accès Portail Santé Patient")}</h3>
                 <p className="text-xs text-slate-500">
                   Activez l'accès sécurisé pour le patient ou un représentant légal afin qu'il puisse consulter ses RDV, documents et remplir des questionnaires.
                 </p>
@@ -237,12 +237,12 @@ export default function PatientPortalAndBillingSection({
             )}
 
             {/* Grant Access Form */}
-            <form onSubmit={handleGrantAccess} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
+            <form data-guide-form="facture-patient" onSubmit={handleGrantAccess} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Activer un nouvel accès</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Type d'accès</label>
-                  <select
+                  <label htmlFor="fld-d0a5307d" className="block text-xs font-medium text-slate-600 mb-1">Type d'accès</label>
+                  <select id="fld-d0a5307d"
                     value={selectedRepId}
                     onChange={(e) => {
                       const repId = e.target.value;
@@ -256,7 +256,7 @@ export default function PatientPortalAndBillingSection({
                     }}
                     className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 bg-white"
                   >
-                    <option value="">Patient direct</option>
+                    <option value="">{t("Patient direct")}</option>
                     {representatives.map((r) => (
                       <option key={r.representativeId} value={r.representativeId}>
                         Représentant : {r.firstName} {r.lastName}
@@ -266,9 +266,9 @@ export default function PatientPortalAndBillingSection({
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Email du compte client</label>
+                  <label htmlFor="fld-6b965dcd" className="block text-xs font-medium text-slate-600 mb-1">Email du compte client</label>
                   <div className="flex gap-2">
-                    <input
+                    <input id="fld-6b965dcd"
                       type="email"
                       required
                       value={portalEmail}
@@ -293,7 +293,7 @@ export default function PatientPortalAndBillingSection({
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Accès configurés</h4>
               {accessList.length === 0 ? (
-                <p className="text-xs text-slate-400 italic">Aucun accès portail configuré pour ce patient.</p>
+                <p className="text-xs text-slate-400 italic">{t("Aucun accès portail configuré pour ce patient.")}</p>
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                   {accessList.map((acc) => (
@@ -301,7 +301,7 @@ export default function PatientPortalAndBillingSection({
                       <div>
                         <div className="flex items-center gap-2">
                           <span className="text-xs font-bold text-slate-800">
-                            {acc.accessType === 'representative' ? 'Représentant légal' : 'Patient direct'}
+                            {acc.accessType === 'representative' ? 'Représentant légal' : t('Patient direct')}
                           </span>
                           {acc.isActive ? (
                             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-100 text-teal-800 flex items-center gap-1">
@@ -338,7 +338,7 @@ export default function PatientPortalAndBillingSection({
         {/* ========================================== */}
         {/* TAB 2: QUESTIONNAIRES */}
         {/* ========================================== */}
-        {activeTab === 'questionnaires' && (
+        {portalOpen && activeTab === 'questionnaires' && (
           <div className="space-y-6">
             <div className="flex justify-between items-center">
               <div>
@@ -357,10 +357,10 @@ export default function PatientPortalAndBillingSection({
             )}
 
             {/* Assign Form */}
-            <form onSubmit={handleAssignQuestionnaire} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row gap-3 items-end">
+            <form data-guide-form="facture-patient" onSubmit={handleAssignQuestionnaire} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 flex flex-col sm:flex-row gap-3 items-end">
               <div className="flex-1 w-full">
-                <label className="block text-xs font-medium text-slate-600 mb-1">Sélectionner un modèle de formulaire</label>
-                <select
+                <label htmlFor="fld-70751d73" className="block text-xs font-medium text-slate-600 mb-1">Sélectionner un modèle de formulaire</label>
+                <select id="fld-70751d73"
                   value={selectedTemplateId}
                   onChange={(e) => setSelectedTemplateId(e.target.value)}
                   className="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 bg-white"
@@ -427,9 +427,9 @@ export default function PatientPortalAndBillingSection({
           <div className="space-y-6">
             <div className="flex justify-between items-center">
               <div>
-                <h3 className="text-base font-bold text-slate-900">Facturation & Notes d'Honoraires</h3>
+                <h3 className="text-base font-bold text-slate-900">{t("Facturation & Notes d'Honoraires")}</h3>
                 <p className="text-xs text-slate-500">
-                  Générez des factures de soins pour le patient ou son représentant légal.
+                  {t('Générez des factures de soins pour le patient ou son représentant légal.')}
                 </p>
               </div>
             </div>
@@ -442,12 +442,12 @@ export default function PatientPortalAndBillingSection({
             )}
 
             {/* Quick Invoice Creation Form */}
-            <form onSubmit={handleCreateInvoice} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
+            <form data-guide-form="facture-patient" onSubmit={handleCreateInvoice} className="bg-slate-50 p-4 rounded-xl border border-slate-200/80 space-y-3">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Créer une facture rapide</h4>
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Prestation</label>
-                  <input
+                  <label htmlFor="fld-77aca51f" className="block text-xs font-medium text-slate-600 mb-1">Prestation</label>
+                  <input id="fld-77aca51f"
                     type="text"
                     required
                     value={invoiceDescription}
@@ -457,8 +457,8 @@ export default function PatientPortalAndBillingSection({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Montant TTC (€)</label>
-                  <input
+                  <label htmlFor="fld-2439ba90" className="block text-xs font-medium text-slate-600 mb-1">Montant TTC (€)</label>
+                  <input id="fld-2439ba90"
                     type="number"
                     step="0.01"
                     min="0"
@@ -470,8 +470,8 @@ export default function PatientPortalAndBillingSection({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Date d'échéance</label>
-                  <input
+                  <label htmlFor="fld-284da7e8" className="block text-xs font-medium text-slate-600 mb-1">Date d'échéance</label>
+                  <input id="fld-284da7e8"
                     type="date"
                     required
                     value={invoiceDueDate}
@@ -497,7 +497,7 @@ export default function PatientPortalAndBillingSection({
             <div className="space-y-2">
               <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">Historique des factures</h4>
               {invoices.length === 0 ? (
-                <p className="text-xs text-slate-400 italic">Aucune facture enregistrée pour ce patient.</p>
+                <p className="text-xs text-slate-400 italic">{t("Aucune facture enregistrée pour ce patient.")}</p>
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                   {invoices.map((inv) => (

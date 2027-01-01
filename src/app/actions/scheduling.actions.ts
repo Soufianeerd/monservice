@@ -1,11 +1,15 @@
 'use server';
 
+import { prepareStarterPractice } from '@/lib/services/practice-starter.service';
+
 import { requireProfessional } from '@/lib/auth/session';
 import { schedulingService } from '@/lib/services/scheduling.service';
 import { organizationService } from '@/lib/services/organization.service';
 import { resolveWorkspace } from '@/lib/workspaces';
 import { revalidatePath } from 'next/cache';
-import { AppError } from '@/lib/errors';
+import { ZodError } from 'zod';
+import { AppError, isAppError } from '@/lib/errors';
+import { appointmentRepeatSchema, type SkippedSession } from '@/lib/scheduling/series';
 import {
   appointmentTypeCreateSchema,
   appointmentTypeUpdateSchema,
@@ -49,7 +53,8 @@ async function requireParamedicalContext() {
 // BOOTSTRAP & SEARCH
 // ==========================================
 export async function getSchedulingBootstrapAction() {
-  const { organizationId } = await requireParamedicalContext();
+  const { organizationId, userId } = await requireParamedicalContext();
+  await prepareStarterPractice(organizationId, userId);
   return schedulingService.getSchedulingBootstrap(organizationId);
 }
 
@@ -228,24 +233,41 @@ export async function getAppointmentByIdAction(id: string) {
   return schedulingService.getAppointmentById(organizationId, id);
 }
 
-export async function createAppointmentAction(data: unknown) {
-  const { organizationId, userId } = await requireParamedicalContext();
-  const validData = appointmentCreateSchema.parse(data);
-  const result = await schedulingService.createAppointment(organizationId, userId, validData);
-  revalidatePath('/agenda');
-  revalidatePath('/agenda/calendrier');
-  revalidatePath('/agenda/liste-attente');
-  return result;
-}
+export type SaveAppointmentResult =
+  | { ok: true; createdCount: number; skipped: SkippedSession[] }
+  | { ok: false; error: string };
 
-export async function rescheduleAppointmentAction(data: unknown) {
+/**
+ * Prend, répète ou replanifie un rendez-vous. Le refus (créneau pris, hors
+ * horaires…) est renvoyé et non levé : en production, le message d'une
+ * exception d'action serveur est masqué au praticien.
+ */
+export async function saveAppointmentAction(data: unknown, rawRepeat: unknown = null): Promise<SaveAppointmentResult> {
   const { organizationId, userId } = await requireParamedicalContext();
-  const validData = appointmentRescheduleSchema.parse(data);
-  const result = await schedulingService.rescheduleAppointment(organizationId, userId, validData);
+  const isReschedule = typeof data === 'object' && data !== null && 'appointmentId' in data;
+  let outcome: { createdCount: number; skipped: SkippedSession[] } = { createdCount: 1, skipped: [] };
+  try {
+    if (isReschedule) {
+      await schedulingService.rescheduleAppointment(organizationId, userId, appointmentRescheduleSchema.parse(data));
+    } else if (rawRepeat) {
+      const { createdCount, skipped } = await schedulingService.createAppointmentSeries(
+        organizationId, userId, appointmentCreateSchema.parse(data), appointmentRepeatSchema.parse(rawRepeat),
+      );
+      outcome = { createdCount, skipped };
+    } else {
+      await schedulingService.createAppointment(organizationId, userId, appointmentCreateSchema.parse(data));
+    }
+  } catch (error: unknown) {
+    if (isAppError(error)) return { ok: false, error: error.message };
+    if (error instanceof ZodError) return { ok: false, error: error.issues[0]?.message ?? 'Données invalides.' };
+    console.error('[scheduling] rendez-vous non enregistré', error instanceof Error ? error.name : 'unknown');
+    return { ok: false, error: 'Le rendez-vous n’a pas pu être enregistré. Réessayez.' };
+  }
   revalidatePath('/agenda');
   revalidatePath('/agenda/calendrier');
   revalidatePath('/agenda/liste-attente');
-  return result;
+  revalidatePath('/dashboard');
+  return { ok: true, ...outcome };
 }
 
 export async function cancelAppointmentAction(data: unknown) {

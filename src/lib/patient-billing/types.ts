@@ -21,6 +21,8 @@ export interface CreatePatientInvoiceInput {
   dueDate: string;
   lines: PatientInvoiceLineInput[];
   notes?: string;
+  /** Séance facturée. Posé par la clôture de séance, jamais par le navigateur. */
+  appointmentId?: string | null;
 }
 
 export interface PatientInvoiceDTO {

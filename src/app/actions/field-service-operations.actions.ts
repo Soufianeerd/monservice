@@ -15,6 +15,8 @@ import {
   updateFieldServiceWorkReportSchema,
   finalizeFieldServiceWorkReportSchema,
 } from '@/lib/validation/field-service-operations.schemas';
+import { workOrderSlotsSchema } from '@/lib/scheduling/repeat';
+import { isAppError } from '@/lib/errors';
 import * as operationsService from '@/lib/services/field-service-operations.service';
 
 // ============================================================================
@@ -60,6 +62,24 @@ export async function createFieldServiceWorkOrderAction(rawInput: unknown) {
   return order;
 }
 
+/** Intervention répétée. Le résultat est renvoyé, jamais levé (message masqué en production). */
+export async function createFieldServiceWorkOrderSeriesAction(rawInput: unknown, rawSlots: unknown) {
+  const ctx = await requireFieldServiceContext();
+  const input = createFieldServiceWorkOrderSchema.safeParse(rawInput);
+  const slots = workOrderSlotsSchema.safeParse(rawSlots);
+  if (!input.success || !slots.success) {
+    return { ok: false as const, error: (input.error ?? slots.error)?.issues[0]?.message ?? 'Vérifiez les dates.' };
+  }
+  try {
+    const { count } = await operationsService.createFieldServiceWorkOrderSeries(ctx.organizationId, ctx.userId, input.data, slots.data);
+    revalidatePath('/operations');
+    revalidatePath('/dashboard');
+    return { ok: true as const, count };
+  } catch (error: unknown) {
+    return { ok: false as const, error: isAppError(error) ? error.message : 'L’enregistrement a échoué. Aucune intervention n’a été créée.' };
+  }
+}
+
 export async function updateFieldServiceWorkOrderAction(rawInput: unknown) {
   const ctx = await requireFieldServiceContext();
   const input = updateFieldServiceWorkOrderSchema.parse(rawInput);
@@ -97,7 +117,8 @@ export async function transitionFieldServiceWorkOrderAction(rawInput: unknown) {
     input.id,
     input.toStatus,
     input.cancellationReasonCode,
-    input.cancellationNotes
+    input.cancellationNotes,
+    input.following
   );
   revalidatePath('/operations');
   revalidatePath(`/operations/${input.id}`);

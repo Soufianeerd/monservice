@@ -1,4 +1,7 @@
 'use client';
+import { ModalOverlay } from '@/components/ui/ModalOverlay';
+
+import { announceGuideSaved } from '@/components/onboarding/definitions/workflows';
 
 import React, { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
@@ -17,8 +20,13 @@ import {
 import type { FieldServiceWorkspaceConfig } from '@/lib/workspaces/types';
 import {
   createFieldServiceWorkOrderAction,
+  createFieldServiceWorkOrderSeriesAction,
   createFieldServiceSiteAction,
 } from '@/app/actions/field-service-operations.actions';
+
+import { toast } from 'react-hot-toast';
+import RepeatFields from '@/components/scheduling/RepeatFields';
+import { NO_REPEAT, repeatCount, repeatSlots, type RepeatChoice } from '@/lib/scheduling/repeat';
 
 interface ClientItem {
   id: string;
@@ -57,6 +65,7 @@ export default function NewOperationForm({
   const [priority, setPriority] = useState<string>('medium');
   const [scheduledStart, setScheduledStart] = useState('');
   const [scheduledEnd, setScheduledEnd] = useState('');
+  const [repeat, setRepeat] = useState<RepeatChoice>(NO_REPEAT);
 
   // New Site Modal State
   const [sites, setSites] = useState<SiteItem[]>(initialSites);
@@ -104,6 +113,7 @@ export default function NewOperationForm({
         },
       ]);
       setSiteId(newSite.id);
+      announceGuideSaved('Le site est enregistré.', true);
       setIsSiteModalOpen(false);
       setNewSiteLabel('');
       setNewSiteAddress1('');
@@ -132,9 +142,15 @@ export default function NewOperationForm({
       return;
     }
 
+    const count = repeatCount(repeat);
+    if (repeat.rhythm && (!scheduledStart || !count)) {
+      setError(scheduledStart ? 'Indiquez un nombre de fois entre 2 et 40.' : 'Choisissez la date de début pour répéter l’intervention.');
+      return;
+    }
+
     startTransition(async () => {
       try {
-        const order = await createFieldServiceWorkOrderAction({
+        const input = {
           clientId,
           siteId: siteId || null,
           title: title.trim(),
@@ -143,8 +159,18 @@ export default function NewOperationForm({
           priority: priority as 'low' | 'medium' | 'high' | 'urgent',
           scheduledStart: scheduledStart ? new Date(scheduledStart).toISOString() : null,
           scheduledEnd: scheduledEnd ? new Date(scheduledEnd).toISOString() : null,
-        });
+        };
+        if (repeat.rhythm && count) {
+          const result = await createFieldServiceWorkOrderSeriesAction(input, repeatSlots(scheduledStart, scheduledEnd || null, repeat.rhythm, count));
+          if (!result.ok) { setError(result.error); return; }
+          announceGuideSaved('Les interventions sont enregistrées.');
+          toast.success(`${result.count} interventions planifiées`);
+          router.push('/operations');
+          return;
+        }
+        const order = await createFieldServiceWorkOrderAction(input);
 
+        announceGuideSaved('L’intervention est enregistrée.');
         router.push(`/operations/${order.id}`);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Erreur lors de la création de l’opération';
@@ -183,7 +209,7 @@ export default function NewOperationForm({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form data-guide-form="intervention" onSubmit={handleSubmit} className="space-y-6">
           {/* Client & Site */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
             <div>
@@ -341,6 +367,10 @@ export default function NewOperationForm({
             </div>
           </div>
 
+          <RepeatFields id="operation-repeat" value={repeat} onChange={setRepeat} firstDate={scheduledStart.slice(0, 10)}
+            labelClassName="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-2"
+            inputClassName="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500" />
+
           {/* Description */}
           <div>
             <label htmlFor="descriptionInput" className="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-2">
@@ -387,7 +417,7 @@ export default function NewOperationForm({
 
       {/* New Site Modal */}
       {isSiteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+        <ModalOverlay onClose={() => setIsSiteModalOpen(false)} className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-gray-100">
             <div className="flex items-center justify-between pb-4 border-b border-gray-100 mb-4">
               <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
@@ -409,12 +439,12 @@ export default function NewOperationForm({
               </div>
             )}
 
-            <form onSubmit={handleCreateSite} className="space-y-4">
+            <form data-guide-form="intervention" onSubmit={handleCreateSite} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="fld-a5d3060e" className="block text-xs font-semibold text-gray-700 mb-1">
                   Nom du site *
                 </label>
-                <input
+                <input id="fld-a5d3060e"
                   type="text"
                   required
                   placeholder="Ex: Résidence Principale, Chantier Bat A..."
@@ -425,10 +455,10 @@ export default function NewOperationForm({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="fld-e5c78bd9" className="block text-xs font-semibold text-gray-700 mb-1">
                   Adresse *
                 </label>
-                <input
+                <input id="fld-e5c78bd9"
                   type="text"
                   required
                   placeholder="12 rue des Artisans"
@@ -440,10 +470,10 @@ export default function NewOperationForm({
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="fld-331a8e4d" className="block text-xs font-semibold text-gray-700 mb-1">
                     Code Postal *
                   </label>
-                  <input
+                  <input id="fld-331a8e4d"
                     type="text"
                     required
                     placeholder="75001"
@@ -453,10 +483,10 @@ export default function NewOperationForm({
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                  <label htmlFor="fld-4391497e" className="block text-xs font-semibold text-gray-700 mb-1">
                     Ville *
                   </label>
-                  <input
+                  <input id="fld-4391497e"
                     type="text"
                     required
                     placeholder="Paris"
@@ -468,10 +498,10 @@ export default function NewOperationForm({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
+                <label htmlFor="fld-f98968f5" className="block text-xs font-semibold text-gray-700 mb-1">
                   Instructions d’accès
                 </label>
-                <textarea
+                <textarea id="fld-f98968f5"
                   rows={2}
                   placeholder="Digicode, étage, accès cour..."
                   value={newSiteAccess}
@@ -498,7 +528,7 @@ export default function NewOperationForm({
               </div>
             </form>
           </div>
-        </div>
+        </ModalOverlay>
       )}
     </div>
   );

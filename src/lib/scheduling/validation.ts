@@ -180,6 +180,8 @@ export const appointmentCancelSchema = z.object({
   reasonCode: z.enum(APPOINTMENT_CANCELLATION_REASON_CODES, {
     message: "Motif d'annulation invalide",
   }),
+  /** Annule aussi les séances suivantes de la même série. */
+  following: z.boolean().optional(),
 });
 
 export const appointmentNoShowSchema = z.object({

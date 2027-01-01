@@ -1,4 +1,7 @@
 import { db } from '@/lib/db/server';
+import { withReadScope } from '@/lib/db/read-scope';
+import { hasActiveTransaction } from '@/lib/db/security-context';
+import { appointmentRepeatSchema, seriesDates, type AppointmentRepeat, type SkippedSession } from '@/lib/scheduling/series';
 import {
   appointmentTypes,
   practitionerAvailabilityRules,
@@ -12,7 +15,7 @@ import {
   practiceRooms,
   users,
 } from '@/lib/db/schema';
-import { eq, and, sql, desc, asc, ilike, or, gte, lte, count } from 'drizzle-orm';
+import { eq, and, sql, desc, asc, ilike, or, gt, gte, lte, count } from 'drizzle-orm';
 import { randomUUID } from 'crypto';
 import { AppError } from '@/lib/errors';
 import {
@@ -989,51 +992,71 @@ export const schedulingService = {
   // BOOTSTRAP & PATIENT SEARCH
   // ==========================================
   async getSchedulingBootstrap(organizationId: string): Promise<SchedulingBootstrapDTO> {
-    // 1. Locations
-    const locRows = await db
-      .select({
-        id: practiceLocations.id,
-        name: practiceLocations.name,
-        timezone: practiceLocations.timezone,
-        isActive: practiceLocations.isActive,
-      })
-      .from(practiceLocations)
-      .where(
-        and(
-          eq(practiceLocations.organizationId, organizationId),
-          eq(practiceLocations.isActive, true)
+    // Cinq lectures indépendantes émises ensemble dans une même transaction
+    // (withReadScope) : elles partent en pipeline sur la connexion.
+    const [locRows, pracRows, assignRows, roomRows, types] = await withReadScope(() => Promise.all([
+      // 1. Locations
+      db
+        .select({
+          id: practiceLocations.id,
+          name: practiceLocations.name,
+          timezone: practiceLocations.timezone,
+          isActive: practiceLocations.isActive,
+        })
+        .from(practiceLocations)
+        .where(
+          and(
+            eq(practiceLocations.organizationId, organizationId),
+            eq(practiceLocations.isActive, true)
+          )
         )
-      )
-      .orderBy(asc(practiceLocations.name));
-
-    // 2. Practitioners + assigned location IDs
-    const pracRows = await db
-      .select({
-        id: practicePractitioners.id,
-        displayName: practicePractitioners.displayName,
-        isActive: practicePractitioners.isActive,
-      })
-      .from(practicePractitioners)
-      .where(
-        and(
-          eq(practicePractitioners.organizationId, organizationId),
-          eq(practicePractitioners.isActive, true)
+        .orderBy(asc(practiceLocations.name)),
+      // 2. Practitioners + assigned location IDs
+      db
+        .select({
+          id: practicePractitioners.id,
+          displayName: practicePractitioners.displayName,
+          isActive: practicePractitioners.isActive,
+        })
+        .from(practicePractitioners)
+        .where(
+          and(
+            eq(practicePractitioners.organizationId, organizationId),
+            eq(practicePractitioners.isActive, true)
+          )
         )
-      )
-      .orderBy(asc(practicePractitioners.displayName));
-
-    const assignRows = await db
-      .select({
-        practitionerId: practitionerLocations.practitionerId,
-        locationId: practitionerLocations.locationId,
-      })
-      .from(practitionerLocations)
-      .where(
-        and(
-          eq(practitionerLocations.organizationId, organizationId),
-          eq(practitionerLocations.isActive, true)
+        .orderBy(asc(practicePractitioners.displayName)),
+      db
+        .select({
+          practitionerId: practitionerLocations.practitionerId,
+          locationId: practitionerLocations.locationId,
+        })
+        .from(practitionerLocations)
+        .where(
+          and(
+            eq(practitionerLocations.organizationId, organizationId),
+            eq(practitionerLocations.isActive, true)
+          )
+        ),
+      // 3. Rooms
+      db
+        .select({
+          id: practiceRooms.id,
+          locationId: practiceRooms.locationId,
+          name: practiceRooms.name,
+          isActive: practiceRooms.isActive,
+        })
+        .from(practiceRooms)
+        .where(
+          and(
+            eq(practiceRooms.organizationId, organizationId),
+            eq(practiceRooms.isActive, true)
+          )
         )
-      );
+        .orderBy(asc(practiceRooms.name)),
+      // 4. Appointment Types
+      this.listAppointmentTypes(organizationId),
+    ]));
 
     const pracAssignmentsMap = new Map<string, string[]>();
     for (const a of assignRows) {
@@ -1049,25 +1072,6 @@ export const schedulingService = {
       assignedLocationIds: pracAssignmentsMap.get(p.id) || [],
     }));
 
-    // 3. Rooms
-    const roomRows = await db
-      .select({
-        id: practiceRooms.id,
-        locationId: practiceRooms.locationId,
-        name: practiceRooms.name,
-        isActive: practiceRooms.isActive,
-      })
-      .from(practiceRooms)
-      .where(
-        and(
-          eq(practiceRooms.organizationId, organizationId),
-          eq(practiceRooms.isActive, true)
-        )
-      )
-      .orderBy(asc(practiceRooms.name));
-
-    // 4. Appointment Types
-    const types = await this.listAppointmentTypes(organizationId);
     const activeTypes = types.filter((t) => t.isActive);
 
     return {
@@ -1269,6 +1273,7 @@ export const schedulingService = {
           cancellationReasonCode: toCancellationReasonCode(appt.cancellationReasonCode),
           cancelledAt: appt.cancelledAt ? appt.cancelledAt.toISOString() : null,
           noShowAt: appt.noShowAt ? appt.noShowAt.toISOString() : null,
+          seriesId: appt.seriesId ?? null,
           localDate: startLocal.localDate,
           localStartTime: startLocal.localTime,
           localEndTime: endLocal.localTime,
@@ -1388,7 +1393,8 @@ export const schedulingService = {
   async createAppointment(
     organizationId: string,
     createdByUserId: string,
-    data: AppointmentCreateInput
+    data: AppointmentCreateInput,
+    seriesId: string | null = null
   ): Promise<AppointmentDTO> {
     const validated = appointmentCreateSchema.parse(data);
 
@@ -1624,6 +1630,7 @@ export const schedulingService = {
           occupancyEndsAt,
           timezone: location[0].timezone,
           status: 'scheduled',
+          seriesId,
         })
         .returning();
 
@@ -1662,6 +1669,74 @@ export const schedulingService = {
       }
       throw error;
     }
+  },
+
+  /**
+   * Série de rendez-vous. La première séance passe par tous les contrôles de
+   * createAppointment et doit être possible. Les suivantes sont réservées en
+   * une seule écriture : une date hors horaires ou déjà prise est ignorée et
+   * signalée, jamais déplacée d'office.
+   */
+  async createAppointmentSeries(
+    organizationId: string,
+    createdByUserId: string,
+    data: AppointmentCreateInput,
+    repeat: AppointmentRepeat
+  ): Promise<{ first: AppointmentDTO; createdCount: number; skipped: SkippedSession[] }> {
+    const { everyWeeks, count } = appointmentRepeatSchema.parse(repeat);
+    const validated = appointmentCreateSchema.parse(data);
+    const seriesId = randomUUID();
+
+    return db.transaction(async (tx) => {
+      const first = await this.createAppointment(organizationId, createdByUserId, validated, seriesId);
+      const dates = seriesDates(validated.localDate, { everyWeeks, count }).slice(1);
+      const lastDate = dates[dates.length - 1] ?? validated.localDate;
+      const rules = await this.listAvailabilityRules(organizationId, validated.practitionerId, validated.locationId);
+      const exceptions = await this.listAvailabilityExceptions(organizationId, validated.practitionerId, validated.locationId, validated.localDate, lastDate);
+
+      // Durée et temps de préparation identiques à la première séance.
+      const starts = Date.parse(first.startsAt);
+      const duration = Date.parse(first.endsAt) - starts;
+      const before = starts - Date.parse(first.occupancyStartsAt);
+      const after = Date.parse(first.occupancyEndsAt) - Date.parse(first.endsAt);
+
+      const skipped: SkippedSession[] = [];
+      const candidates: Array<{ localDate: string; id: string; startsAt: Date }> = [];
+      for (const localDate of dates) {
+        const local = verifyTimezoneRoundTrip(localDate, validated.localStartTime, first.timezone);
+        const open = local.isValid && isSlotAvailable({
+          localStartTime: validated.localStartTime,
+          durationMinutes: duration / 60_000,
+          availableIntervals: computeEffectiveAvailability({ localDate, rules, exceptions }),
+        });
+        if (open) candidates.push({ localDate, id: randomUUID(), startsAt: local.utcDate });
+        else skipped.push({ localDate, reason: 'closed' });
+      }
+
+      // Les contraintes d'exclusion de la base écartent les créneaux déjà pris.
+      const created = candidates.length === 0 ? [] : await tx.insert(appointments).values(candidates.map(({ id, startsAt }) => ({
+        id,
+        organizationId,
+        patientId: validated.patientId,
+        practitionerId: validated.practitionerId,
+        appointmentTypeId: validated.appointmentTypeId,
+        locationId: validated.locationId,
+        roomId: validated.roomId || null,
+        createdByUserId,
+        startsAt,
+        endsAt: new Date(startsAt.getTime() + duration),
+        occupancyStartsAt: new Date(startsAt.getTime() - before),
+        occupancyEndsAt: new Date(startsAt.getTime() + duration + after),
+        timezone: first.timezone,
+        status: 'scheduled',
+        seriesId,
+      }))).onConflictDoNothing().returning({ id: appointments.id });
+
+      const createdIds = new Set(created.map((row) => row.id));
+      for (const { id, localDate } of candidates) if (!createdIds.has(id)) skipped.push({ localDate, reason: 'taken' });
+      skipped.sort((a, b) => a.localDate.localeCompare(b.localDate));
+      return { first, createdCount: 1 + created.length, skipped };
+    });
   },
 
   async rescheduleAppointment(
@@ -1973,6 +2048,10 @@ export const schedulingService = {
     data: AppointmentCancelInput
   ): Promise<AppointmentDTO> {
     const validated = appointmentCancelSchema.parse(data);
+    // Série : tout est annulé, ou rien.
+    if (validated.following && !hasActiveTransaction()) {
+      return db.transaction(() => this.cancelAppointment(organizationId, userId, validated));
+    }
 
     // 1. Guard Creator (must be professional in this tenant)
     const actor = await db
@@ -2028,6 +2107,20 @@ export const schedulingService = {
 
     if (!updated) {
       throw new AppError("Échec de l'annulation de la séance", 500);
+    }
+
+    if (validated.following && updated.seriesId) {
+      await db
+        .update(appointments)
+        .set({ status: 'cancelled', cancellationReasonCode: validated.reasonCode, updatedAt: sql`now()` })
+        .where(
+          and(
+            eq(appointments.organizationId, organizationId),
+            eq(appointments.seriesId, updated.seriesId),
+            eq(appointments.status, 'scheduled'),
+            gt(appointments.startsAt, updated.startsAt)
+          )
+        );
     }
 
     return {

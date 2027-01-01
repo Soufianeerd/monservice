@@ -1,6 +1,9 @@
+import { clientUpdateSchema } from '@/lib/validation/core-update.schemas';
+import { requireCoreUpdateActor, requireCoreRelation } from './core-update-authorization';
 import { db } from '../db/server';
 import { clients, contacts, deals, invoices, tasks } from '../db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
+import { createClientIndex, type ClientImportInput } from '@/lib/clients/import';
 import { Client } from '../data/interfaces';
 import { generateId } from '../utils/id-generator';
 import { clientSchema } from '../validation/schemas';
@@ -39,21 +42,45 @@ export const clientService = {
     return this.findById(id, data.organizationId) as Promise<Client>;
   },
 
+  /**
+   * Import par lot. Renvoie la position des lignes déjà connues et de celles qui
+   * dépassent la limite de l'offre (`limit` nul : illimité).
+   */
+  async importMany(organizationId: string, input: readonly ClientImportInput[], limit: number | null): Promise<{ created: number; duplicates: number[]; overLimit: number[] }> {
+    return db.transaction(async (tx) => {
+      // Deux imports simultanés de la même organisation passent l'un après l'autre.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'client-import:' + organizationId}))`);
+      const known = await tx.select({ name: clients.name, email: clients.email, phone: clients.phone }).from(clients).where(eq(clients.organizationId, organizationId));
+      const index = createClientIndex<true>();
+      for (const client of known) index.add(client, true);
+
+      const now = new Date().toISOString();
+      const duplicates: number[] = [], overLimit: number[] = [];
+      const values: (typeof clients.$inferInsert)[] = [];
+      input.forEach((client, position) => {
+        if (index.find(client)) { duplicates.push(position); return; }
+        if (limit !== null && known.length + values.length >= limit) { overLimit.push(position); return; }
+        index.add(client, true);
+        values.push({ ...client, id: generateId(), organizationId, createdAt: now, updatedAt: now });
+      });
+      if (values.length > 0) await tx.insert(clients).values(values);
+      return { created: values.length, duplicates, overLimit };
+    });
+  },
+
   async update(id: string, organizationId: string, data: Partial<Omit<Client, 'id' | 'createdAt' | 'updatedAt'>>, userId: string): Promise<Client | null> {
     const user = await userService.getUserProfile(userId);
     if (!user || user.organizationId !== organizationId) {
       throw new AppError('Unauthorized access to this organization', 403, 'UNAUTHORIZED');
     }
 
-    // Partial validation
-    const partialSchema = clientSchema.partial();
-    const validated = partialSchema.parse(data);
-
-    await db.update(clients).set({
-      ...validated,
-      updatedAt: new Date().toISOString()
-    }).where(and(eq(clients.id, id), eq(clients.organizationId, organizationId)));
-    
+    const validated = clientUpdateSchema.parse(data);
+    await db.transaction(async (tx) => {
+      await requireCoreUpdateActor(tx, organizationId, userId);
+      const [existing] = await tx.select().from(clients).where(and(eq(clients.id,id),eq(clients.organizationId,organizationId))).limit(1).for('update');
+      if (!existing) return null;
+      await tx.update(clients).set({ ...validated, updatedAt: new Date().toISOString() }).where(and(eq(clients.id,id),eq(clients.organizationId,organizationId)));
+    });
     return this.findById(id, organizationId);
   },
 

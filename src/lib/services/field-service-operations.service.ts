@@ -9,7 +9,7 @@ import {
   clients,
   users,
 } from '@/lib/db/schema';
-import { eq, and, desc, sql, ilike, or, gte, lte, asc } from 'drizzle-orm';
+import { eq, and, desc, sql, ilike, or, gte, lte, asc, gt, inArray } from 'drizzle-orm';
 import { AppError } from '@/lib/errors';
 import crypto from 'crypto';
 
@@ -169,20 +169,19 @@ export async function listFieldServiceSites(
 // Work Orders Operations
 // ============================================================================
 
-export async function createFieldServiceWorkOrder(
-  organizationId: string,
-  createdByUserId: string,
-  data: {
-    clientId: string;
-    siteId?: string | null;
-    title: string;
-    description?: string | null;
-    workType?: 'job' | 'intervention' | 'installation' | 'maintenance' | 'repair' | 'inspection' | 'project' | 'other';
-    priority?: 'low' | 'medium' | 'high' | 'urgent';
-    scheduledStart?: string | null;
-    scheduledEnd?: string | null;
-  }
-) {
+interface WorkOrderInput {
+  clientId: string;
+  siteId?: string | null;
+  title: string;
+  description?: string | null;
+  workType?: 'job' | 'intervention' | 'installation' | 'maintenance' | 'repair' | 'inspection' | 'project' | 'other';
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  scheduledStart?: string | null;
+  scheduledEnd?: string | null;
+}
+
+/** Le client, et le site s'il est choisi, appartiennent à l'organisation. */
+async function requireClientAndSite(organizationId: string, data: Pick<WorkOrderInput, 'clientId' | 'siteId'>): Promise<void> {
   // 1. Validate client belongs to organization
   const [client] = await db
     .select({ id: clients.id })
@@ -212,6 +211,14 @@ export async function createFieldServiceWorkOrder(
       throw new AppError('Site introuvable pour ce client', 400, 'INVALID_SITE_FOR_CLIENT');
     }
   }
+}
+
+export async function createFieldServiceWorkOrder(
+  organizationId: string,
+  createdByUserId: string,
+  data: WorkOrderInput
+) {
+  await requireClientAndSite(organizationId, data);
 
   const workOrderId = crypto.randomUUID();
   const initialStatus = data.scheduledStart ? 'scheduled' : 'draft';
@@ -250,6 +257,37 @@ export async function createFieldServiceWorkOrder(
   }
 
   throw new AppError('Échec de la génération de référence d’opération', 500, 'REFERENCE_GENERATION_FAILED');
+}
+
+/** Intervention répétée : une intervention planifiée par créneau, reliées par `seriesId`. */
+export async function createFieldServiceWorkOrderSeries(
+  organizationId: string,
+  createdByUserId: string,
+  data: WorkOrderInput,
+  slots: ReadonlyArray<{ start: string; end: string | null }>
+) {
+  await requireClientAndSite(organizationId, data);
+  const seriesId = crypto.randomUUID();
+  const rows = await db
+    .insert(fieldServiceWorkOrders)
+    .values(slots.map((slot) => ({
+      id: crypto.randomUUID(),
+      organizationId,
+      clientId: data.clientId,
+      siteId: data.siteId ?? null,
+      createdByUserId,
+      reference: generateWorkOrderReference(),
+      title: data.title.trim(),
+      description: data.description ? data.description.trim() : null,
+      workType: data.workType ?? 'intervention',
+      status: 'scheduled',
+      priority: data.priority ?? 'medium',
+      scheduledStart: new Date(slot.start),
+      scheduledEnd: slot.end ? new Date(slot.end) : null,
+      seriesId,
+    })))
+    .returning({ id: fieldServiceWorkOrders.id });
+  return { count: rows.length };
 }
 
 export async function updateFieldServiceWorkOrder(
@@ -366,12 +404,15 @@ export async function transitionFieldServiceWorkOrder(
   workOrderId: string,
   toStatus: 'draft' | 'scheduled' | 'in_progress' | 'paused' | 'completed' | 'cancelled',
   cancellationReasonCode?: 'customer_request' | 'unavailable' | 'duplicate' | 'quote_not_accepted' | 'scheduling_issue' | 'technical_impossibility' | 'other' | null,
-  cancellationNotes?: string | null
+  cancellationNotes?: string | null,
+  following = false
 ) {
   const [existing] = await db
     .select({
       id: fieldServiceWorkOrders.id,
       status: fieldServiceWorkOrders.status,
+      seriesId: fieldServiceWorkOrders.seriesId,
+      scheduledStart: fieldServiceWorkOrders.scheduledStart,
     })
     .from(fieldServiceWorkOrders)
     .where(and(eq(fieldServiceWorkOrders.id, workOrderId), eq(fieldServiceWorkOrders.organizationId, organizationId)))
@@ -397,13 +438,27 @@ export async function transitionFieldServiceWorkOrder(
     updateValues.cancellationNotes = null;
   }
 
-  const [updated] = await db
-    .update(fieldServiceWorkOrders)
-    .set(updateValues)
-    .where(and(eq(fieldServiceWorkOrders.id, workOrderId), eq(fieldServiceWorkOrders.organizationId, organizationId)))
-    .returning();
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(fieldServiceWorkOrders)
+      .set(updateValues)
+      .where(and(eq(fieldServiceWorkOrders.id, workOrderId), eq(fieldServiceWorkOrders.organizationId, organizationId)))
+      .returning();
 
-  return updated;
+    // Suite de la série : seulement ce qui n'a pas commencé.
+    if (toStatus === 'cancelled' && following && existing.seriesId && existing.scheduledStart) {
+      await tx
+        .update(fieldServiceWorkOrders)
+        .set(updateValues)
+        .where(and(
+          eq(fieldServiceWorkOrders.organizationId, organizationId),
+          eq(fieldServiceWorkOrders.seriesId, existing.seriesId),
+          gt(fieldServiceWorkOrders.scheduledStart, existing.scheduledStart),
+          inArray(fieldServiceWorkOrders.status, ['draft', 'scheduled']),
+        ));
+    }
+    return updated;
+  });
 }
 
 export async function getFieldServiceWorkOrderById(
@@ -429,6 +484,7 @@ export async function getFieldServiceWorkOrderById(
       actualEnd: fieldServiceWorkOrders.actualEnd,
       cancellationReasonCode: fieldServiceWorkOrders.cancellationReasonCode,
       cancellationNotes: fieldServiceWorkOrders.cancellationNotes,
+      seriesId: fieldServiceWorkOrders.seriesId,
       createdAt: fieldServiceWorkOrders.createdAt,
       updatedAt: fieldServiceWorkOrders.updatedAt,
       clientName: clients.name,

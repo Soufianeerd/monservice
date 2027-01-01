@@ -1,9 +1,15 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import ParamedicalPracticeDashboard from '@/components/dashboard/ParamedicalPracticeDashboard';
 import { getParamedicalWorkspaceConfig } from '@/lib/workspaces/paramedical/config';
 import { resolveWorkspace } from '@/lib/workspaces/resolver';
+import type { PracticeDay } from '@/lib/practice-day/types';
 import { PracticeDashboardOrganization } from '@/components/dashboard/ParamedicalPracticeDashboard';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('@/app/actions/practice-day.actions', () => ({ closeSessionAction: vi.fn(), markSessionAbsentAction: vi.fn() }));
+
+const emptyDay: PracticeDay = { isPractitioner: true, today: [], toClose: [], notesToWrite: [], unpaid: { count: 0, total: 0, oldest: [] }, toCallBack: [], toRenew: [], prices: {} };
 
 describe('ParamedicalPracticeDashboard', () => {
   const mockOrganization = {
@@ -33,6 +39,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     
@@ -42,15 +49,11 @@ describe('ParamedicalPracticeDashboard', () => {
     // Label humain
     expect(screen.getByText('Masseur-Kinésithérapeute')).toBeInTheDocument();
     
-    // Links
-    const patientsLink = screen.getByRole('link', { name: /patients/i });
-    expect(patientsLink).toBeInTheDocument();
-    expect(patientsLink).toHaveAttribute('href', '/patients');
-    expect(screen.getByText('Agenda')).toBeInTheDocument();
-    expect(screen.getByText('Tâches')).toBeInTheDocument();
-    expect(screen.getByText('Facturation')).toBeInTheDocument();
-    expect(screen.getByText('Organisation')).toBeInTheDocument();
-    
+    expect(screen.getByRole('link', { name: /Ajouter un patient/i })).toHaveAttribute('href', '/patients/new');
+    expect(screen.getByRole('link', { name: /Planifier un rendez-vous/i })).toHaveAttribute('href', '/agenda/calendrier');
+    expect(screen.getByRole('link', { name: /Créer une facture/i })).toHaveAttribute('href', '/facturation/factures/new');
+    expect(screen.getByRole('link', { name: /Configurer les lieux et l’équipe/i })).toHaveAttribute('href', '/parametres/cabinet');
+
     // Tours
     const overview = document.querySelector('[data-tour="dashboard-overview"]');
     expect(overview).toBeInTheDocument();
@@ -67,6 +70,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={workspace} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Espace Paramédical')).toBeInTheDocument();
@@ -78,6 +82,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Faire bilan')).toBeInTheDocument();
@@ -92,6 +97,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     expect(screen.getByText('Aucune tâche ouverte.')).toBeInTheDocument();
@@ -104,6 +110,7 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={getParamedicalWorkspaceConfig('physiotherapist')} 
         organization={mockOrganization} 
         data={tasksData} 
+        day={emptyDay} 
       />
     );
     
@@ -120,10 +127,11 @@ describe('ParamedicalPracticeDashboard', () => {
         workspace={dietitianWs} 
         organization={mockOrganization} 
         data={emptyData} 
+        day={emptyDay} 
       />
     );
     
     expect(screen.getByText('Diététicien')).toBeInTheDocument();
-    expect(screen.getByText(dietitianWs.terminology.customerPlural)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Ajouter un patient/i })).toBeInTheDocument();
   });
 });

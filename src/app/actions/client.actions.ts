@@ -1,8 +1,11 @@
 'use server';
 
+import { recordAudit } from '@/lib/audit/record';
 import { clientService } from '@/lib/services/client.service';
 import { requireProfessional } from '@/lib/auth/session';
-import { assertQuota } from '@/lib/billing/quota';
+import { revalidatePath } from 'next/cache';
+import { assertQuota, getUserPlan } from '@/lib/billing/quota';
+import { clientImportBatchSchema } from '@/lib/clients/import';
 
 /**
  * Server actions — clients.
@@ -35,6 +38,28 @@ export async function createAction(data: Record<string, unknown>, _legacyUserId?
   return clientService.create({ ...data, organizationId } as never, userId);
 }
 
+/**
+ * Un lot de l'import. Le résultat est renvoyé, jamais levé (message masqué en
+ * production). La limite de l'offre s'applique comme pour une création.
+ */
+export async function importClientsAction(rawClients: unknown): Promise<
+  | { ok: true; created: number; duplicates: number[]; overLimit?: { rows: number[]; reason: string } }
+  | { ok: false; error: string }
+> {
+  const { organizationId, userId } = await requireProfessional();
+  const parsed = clientImportBatchSchema.safeParse(rawClients);
+  if (!parsed.success) return { ok: false, error: 'Certaines lignes sont invalides.' };
+  try {
+    const plan = await getUserPlan(userId);
+    const { overLimit, ...result } = await clientService.importMany(organizationId, parsed.data, plan.limits.clients);
+    revalidatePath('/clients');
+    return { ok: true, ...result, ...(overLimit.length > 0 ? { overLimit: { rows: overLimit, reason: `Limite de ${plan.limits.clients} clients de l’offre ${plan.name} atteinte` } } : {}) };
+  } catch (error: unknown) {
+    console.error('[clients] import impossible', error instanceof Error ? error.name : 'unknown');
+    return { ok: false, error: 'L’enregistrement a échoué.' };
+  }
+}
+
 export async function updateAction(
   id: string,
   _legacyOrganizationId: unknown,
@@ -51,5 +76,7 @@ export async function deleteWithCascadeAction(
   _legacyUserId?: unknown,
 ) {
   const { organizationId, userId } = await requireProfessional();
-  return clientService.deleteWithCascade(id, organizationId, userId);
+  const result = await clientService.deleteWithCascade(id, organizationId, userId);
+  await recordAudit({ userId, organizationId, action: 'client.deleted', entityType: 'client', entityId: id });
+  return result;
 }

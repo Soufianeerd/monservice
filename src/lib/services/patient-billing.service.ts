@@ -10,7 +10,7 @@ import {
   invoiceLines,
   practicePractitioners,
 } from '@/lib/db/schema';
-import { eq, and, desc } from 'drizzle-orm';
+import { eq, and, asc, desc, inArray } from 'drizzle-orm';
 import { AppError } from '@/lib/errors';
 import { randomUUID } from 'crypto';
 import { invoiceService } from './invoice.service';
@@ -216,6 +216,7 @@ export class PatientBillingService {
       taxAmount: totalTax,
       totalTTC,
       message: input.notes || null,
+      appointmentId: input.appointmentId ?? null,
       customerCountry: 'FR',
       customerType: 'B2C',
       vatTreatment: totalTax === 0 ? 'exempt' : 'standard',
@@ -317,13 +318,22 @@ export class PatientBillingService {
       )
       .orderBy(desc(invoices.createdAt));
 
+    if (patientInvoices.length === 0) return [];
+
+    // Toutes les lignes en une requête, au lieu d'une requête par facture.
+    const allLines = await db
+      .select()
+      .from(invoiceLines)
+      .where(and(
+        eq(invoiceLines.organizationId, organizationId),
+        inArray(invoiceLines.invoiceId, patientInvoices.map((inv) => inv.id)),
+      ))
+      .orderBy(asc(invoiceLines.position));
+
     const result: PatientInvoiceDTO[] = [];
 
     for (const inv of patientInvoices) {
-      const lines = await db
-        .select()
-        .from(invoiceLines)
-        .where(eq(invoiceLines.invoiceId, inv.id));
+      const lines = allLines.filter((line) => line.invoiceId === inv.id);
 
       result.push({
         id: inv.id,
