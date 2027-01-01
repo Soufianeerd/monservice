@@ -30,13 +30,16 @@ import type { SessionPackageDTO } from '@/lib/packages/types';
 import SessionPackagesSection from './SessionPackagesSection';
 import PatientForm from './PatientForm';
 import RepresentativeManager from './RepresentativeManager';
-import PatientPortalAndBillingSection from './PatientPortalAndBillingSection';
+import PatientPortalAndBillingSection, { type PatientRelatedData } from './PatientPortalAndBillingSection';
+
+const NO_RELATED_DATA: PatientRelatedData = { accesses: [], questionnaires: [], invoices: [], templates: [] };
 
 interface PatientDetailManagerProps {
   initialDetail: PatientDetailDTO;
   allRepresentatives: PatientRepresentativeDTO[];
   canAccessClinical?: boolean;
   packages?: SessionPackageDTO[];
+  related?: PatientRelatedData;
 }
 
 export default function PatientDetailManager({
@@ -44,6 +47,7 @@ export default function PatientDetailManager({
   allRepresentatives,
   canAccessClinical = false,
   packages = [],
+  related = NO_RELATED_DATA,
 }: PatientDetailManagerProps) {
   const t = useCareVocabulary();
   // Bien-être : fiche client simple (pas d'état civil, pas de représentants légaux).
@@ -348,6 +352,7 @@ export default function PatientDetailManager({
           {/* Session 14 : Patient Portal, Questionnaires & Billing Bridge */}
           <PatientPortalAndBillingSection
             patientDetail={detail}
+            related={related}
           />
         </div>
       )}

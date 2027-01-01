@@ -6,19 +6,10 @@
 //
 // Netlify n'exécute les fonctions planifiées que sur le déploiement publié.
 
+import { callCronRoute } from '../lib/call-cron-route';
+
 export default async function dailyAutomations(): Promise<Response> {
-  const base = process.env.URL;
-  const secret = process.env.CRON_SECRET;
-  if (!base || !secret) {
-    console.error('[daily-automations] URL ou CRON_SECRET manquant : aucune exécution');
-    return new Response('not configured', { status: 500 });
-  }
-  const response = await fetch(new URL('/api/reminders/check', base), {
-    headers: { 'x-cron-secret': secret },
-  });
-  const body = await response.text();
-  console.info('[daily-automations]', response.status, body.slice(0, 200));
-  return new Response(null, { status: response.ok ? 204 : 502 });
+  return callCronRoute('daily-automations', '/api/reminders/check');
 }
 
 export const config = {

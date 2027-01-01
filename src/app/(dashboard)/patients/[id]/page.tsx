@@ -2,7 +2,12 @@ import { getOrganizationForRequest } from '@/lib/services/organization-request';
 import { requireProfessional } from '@/lib/auth/session';
 import { resolveWorkspace } from '@/lib/workspaces';
 import { patientRegistryService } from '@/lib/services/patient-registry.service';
-import { findActiveClinicalPractitioner } from '@/lib/clinical/auth';
+import { requireClinicalPractitionerContext } from '@/lib/clinical/auth';
+import { isAppError } from '@/lib/errors';
+import { isClientAccessEnabled } from '@/lib/launch/client-access';
+import { clinicalRecordService } from '@/lib/services/clinical-record.service';
+import { patientBillingService } from '@/lib/services/patient-billing.service';
+import { patientPortalService } from '@/lib/services/patient-portal.service';
 import { listPatientPackages } from '@/lib/services/session-package.service';
 import { notFound } from 'next/navigation';
 import PatientDetailManager from '@/components/patients/PatientDetailManager';
@@ -44,18 +49,27 @@ export default async function PatientDetailPage(props: PatientDetailPageProps) {
 
   const packages = await listPatientPackages(organization.id, patientId);
 
-  let canAccessClinical = false;
-  if (workspace.capabilities.includes('clinicalRecords') && workspace.capabilities.includes('careEpisodes')) {
-    const practitionerId = await findActiveClinicalPractitioner(organization.id, context.userId);
-    canAccessClinical = Boolean(practitionerId);
-  }
+  // Réservé au praticien actif (secrétariat : ni dossier, ni factures de soins).
+  const clinical = await requireClinicalPractitionerContext().catch((error: unknown) => {
+    if (isAppError(error)) return null;
+    throw error;
+  });
+  // Espace patient fermé en V1 : ses données ne sont pas chargées.
+  const portal = clinical && isClientAccessEnabled() ? clinical : null;
+  const related = {
+    invoices: clinical ? await patientBillingService.listPatientInvoices(organization.id, patientId) : [],
+    accesses: portal ? await patientPortalService.listPortalAccessesForPatient(organization.id, patientId) : [],
+    questionnaires: portal ? await patientPortalService.listQuestionnairesForPractitioner(organization.id, portal.practitionerId, patientId) : [],
+    templates: portal ? await clinicalRecordService.listFormTemplates(organization.id, portal.practitionerId) : [],
+  };
 
   return (
     <PatientDetailManager
       initialDetail={detail}
       allRepresentatives={allRepresentatives}
-      canAccessClinical={canAccessClinical}
+      canAccessClinical={Boolean(clinical)}
       packages={packages}
+      related={related}
     />
   );
 }

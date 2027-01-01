@@ -30,6 +30,7 @@ en base (`organization_growth_allowed`) comme dans l'interface.
 
 ## Exploitation
 - Tâche planifiée Netlify `netlify/functions/daily-automations.mts` (7 h UTC) → `/api/reminders/check` avec `CRON_SECRET`. Un professionnel ne peut plus déclencher d'envoi à la demande.
+- Rappels de rendez-vous : `netlify/functions/appointment-reminders.mts` (chaque heure) → `/api/reminders/appointments/check`. Un e-mail la veille, un autre environ 2 h avant, sans type de séance. Actifs pour tous les cabinets : il n'existe pas encore de réglage pour les couper.
 - Un envoi en échec n'est pas retenté automatiquement (statut « Échec » dans l'historique) : on évite les boucles d'envoi.
 - E-mails envoyés au nom de l'organisation, réponse vers son adresse (Organisation › e-mail). Aucune relance ne pointe vers un espace client (fermés en V1).
 

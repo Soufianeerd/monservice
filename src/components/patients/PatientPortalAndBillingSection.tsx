@@ -4,21 +4,15 @@ import { useCareVocabulary } from '@/hooks/useCareVocabulary';
 import { announceGuideSaved } from '@/components/onboarding/definitions/workflows';
 import { useClientAccess } from '@/components/layout/ClientAccessContext';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   grantPatientPortalAccessAction,
   revokePatientPortalAccessAction,
-  listPatientPortalAccessAction,
   assignQuestionnaireToPatientAction,
-  listPatientQuestionnairesAction,
 } from '@/app/actions/patient-portal.actions';
 import {
   createPatientInvoiceAction,
-  listPatientInvoicesAction,
 } from '@/app/actions/patient-billing.actions';
-import {
-  listClinicalFormTemplatesAction,
-} from '@/app/actions/clinical-record.actions';
 import type {
   PatientPortalAccessDTO,
   PatientQuestionnaireAssignmentDTO,
@@ -40,10 +34,20 @@ import {
   Send,
 } from 'lucide-react';
 
+/** Lu par la page : des lectures par actions serveur s'exécutent une par une et retardent l'enregistrement suivant. */
+export interface PatientRelatedData {
+  accesses: PatientPortalAccessDTO[];
+  questionnaires: PatientQuestionnaireAssignmentDTO[];
+  invoices: PatientInvoiceDTO[];
+  templates: ClinicalFormTemplateDTO[];
+}
+
 export default function PatientPortalAndBillingSection({
   patientDetail,
+  related,
 }: {
   patientDetail: PatientDetailDTO;
+  related: PatientRelatedData;
 }) {
   const t = useCareVocabulary();
   const { patient, representatives } = patientDetail;
@@ -52,21 +56,21 @@ export default function PatientPortalAndBillingSection({
   const [activeTab, setActiveTab] = useState<'portal' | 'questionnaires' | 'billing'>(portalOpen ? 'portal' : 'billing');
 
   // Portal Access state
-  const [accessList, setAccessList] = useState<PatientPortalAccessDTO[]>([]);
+  const [accessList, setAccessList] = useState(related.accesses);
   const [portalEmail, setPortalEmail] = useState(patient.email || '');
   const [selectedRepId, setSelectedRepId] = useState<string>('');
   const [loadingPortal, setLoadingPortal] = useState(false);
   const [portalError, setPortalError] = useState<string | null>(null);
 
   // Questionnaire assignment state
-  const [assignments, setAssignments] = useState<PatientQuestionnaireAssignmentDTO[]>([]);
-  const [templates, setTemplates] = useState<ClinicalFormTemplateDTO[]>([]);
+  const [assignments, setAssignments] = useState(related.questionnaires);
+  const { templates } = related;
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
   const [loadingQuestionnaires, setLoadingQuestionnaires] = useState(false);
   const [questionnaireError, setQuestionnaireError] = useState<string | null>(null);
 
   // Billing state
-  const [invoices, setInvoices] = useState<PatientInvoiceDTO[]>([]);
+  const [invoices, setInvoices] = useState(related.invoices);
   const [loadingBilling, setLoadingBilling] = useState(false);
   const [invoiceDescription, setInvoiceDescription] = useState('Consultation & Séance de soins');
   const [invoiceAmount, setInvoiceAmount] = useState('50');
@@ -78,26 +82,14 @@ export default function PatientPortalAndBillingSection({
   });
   const [billingError, setBillingError] = useState<string | null>(null);
 
-  // Load data on mount
-  useEffect(() => {
-    async function loadAll() {
-      try {
-        const [accessData, questionnaireData, invoiceData, templateData] = await Promise.all([
-          listPatientPortalAccessAction(patient.id).catch(() => []),
-          listPatientQuestionnairesAction(patient.id).catch(() => []),
-          listPatientInvoicesAction(patient.id).catch(() => []),
-          listClinicalFormTemplatesAction().catch(() => []),
-        ]);
-        setAccessList(accessData);
-        setAssignments(questionnaireData);
-        setInvoices(invoiceData);
-        setTemplates(templateData);
-      } catch (e) {
-        console.error('Error loading portal/billing data', e);
-      }
-    }
-    loadAll();
-  }, [patient.id]);
+  // Page actualisée (forfait vendu, facture réglée…) : reprendre les données du serveur.
+  const [seen, setSeen] = useState(related);
+  if (seen !== related) {
+    setSeen(related);
+    setAccessList(related.accesses);
+    setAssignments(related.questionnaires);
+    setInvoices(related.invoices);
+  }
 
   // Grant access
   const handleGrantAccess = async (e: React.FormEvent) => {

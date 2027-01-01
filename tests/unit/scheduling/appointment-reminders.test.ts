@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { appointmentReminderService } from '@/lib/services/appointment-reminder.service';
+import { appointmentReminderService, reminderDayLabel, reminderWindow } from '@/lib/services/appointment-reminder.service';
+import { REMINDER_OFFSETS_MINUTES } from '@/lib/reminders/types';
 import { db } from '@/lib/db/server';
 import { sendEmail, isEmailConfigured } from '@/lib/email';
 
@@ -230,5 +231,65 @@ describe('Appointment Reminder Service', () => {
     expect(result.errors).toBe(1);
     expect(mockValues).toHaveBeenCalledWith(expect.objectContaining({ status: 'pending', sentAt: null }));
     expect(mockSet).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed', sentAt: null }));
+  });
+
+  const oneAppointment = (row: unknown) => {
+    let call = 0;
+    vi.mocked(db.select).mockImplementation((() => {
+      call++;
+      const rows = call === 1 ? [row] : [];
+      return { from: () => ({ innerJoin() { return this; }, leftJoin() { return this; }, where: () => Promise.resolve(rows) }) };
+    }) as never);
+    mockReturning.mockResolvedValue([{ id: 'claim' }]);
+    mockWhere.mockResolvedValue([]);
+  };
+
+  it('ne note jamais « envoyé » un rappel refusé par le fournisseur', async () => {
+    oneAppointment(mockApptRow);
+    vi.mocked(sendEmail).mockResolvedValue({ sent: false, error: 'Erreur 429' });
+    const result = await appointmentReminderService.processAppointmentReminders();
+    expect(result).toMatchObject({ sent: 0, errors: 1 });
+    expect(mockSet).toHaveBeenCalledWith(expect.objectContaining({ status: 'failed', sentAt: null }));
+    expect(mockSet).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'sent' }));
+  });
+
+  it('écrit un message neutre : aucun type de soin, texte échappé, réponse au cabinet', async () => {
+    oneAppointment({
+      ...mockApptRow,
+      appointment: { ...mockApptRow.appointment, startsAt: new Date('2027-01-06T09:00:00Z'), timezone: 'Europe/Paris' },
+      patient: { ...mockApptRow.patient, usedFirstName: '<b>Jean</b>' },
+      org: { name: 'Cabinet & Co', email: 'contact@cabinet.invalid' },
+    });
+    vi.mocked(sendEmail).mockResolvedValue({ sent: true, id: 'm' });
+    await appointmentReminderService.processAppointmentReminders({ now: new Date('2027-01-05T09:00:00Z') });
+    const mail = vi.mocked(sendEmail).mock.calls[0][0];
+    expect(mail.subject).toBe('Rappel : votre rendez-vous demain - Cabinet & Co');
+    expect(mail.replyTo).toBe('contact@cabinet.invalid');
+    expect(mail.html).toContain('&lt;b&gt;Jean&lt;/b&gt;');
+    for (const body of [mail.html, mail.text]) {
+      expect(body).not.toContain('Consultation Bilan');
+      expect(body).not.toMatch(/médical|soin/i);
+      expect(body).toContain('10:00');
+    }
+  });
+
+  it('annonce le bon jour, même autour de minuit', () => {
+    const day = (now: string, start: string) => reminderDayLabel(new Date(now), new Date(start), 'Europe/Paris');
+    expect(day('2027-01-05T09:00:00Z', '2027-01-05T11:00:00Z')).toBe('aujourd’hui');
+    expect(day('2027-01-05T22:30:00Z', '2027-01-06T00:30:00Z')).toBe('demain');
+    expect(day('2027-01-05T22:30:00Z', '2027-01-06T23:10:00Z')).toBe('le jeudi 7 janvier');
+  });
+
+  it('un passage par heure couvre chaque rendez-vous, avec dix minutes de retard possible', () => {
+    for (const offset of REMINDER_OFFSETS_MINUTES) {
+      for (let minute = 0; minute < 60; minute++) {
+        const start = Date.UTC(2027, 0, 20, 12, minute);
+        const caught = Array.from({ length: 48 }, (_, hour) => hour).filter((hour) => {
+          const window = reminderWindow(offset, new Date(Date.UTC(2027, 0, 18, 13 + hour, hour % 2 ? 10 : 0)));
+          return window.start.getTime() <= start && start <= window.end.getTime();
+        });
+        expect(caught.length, `${offset} min, rendez-vous à ${minute}`).toBeGreaterThanOrEqual(1);
+      }
+    }
   });
 });

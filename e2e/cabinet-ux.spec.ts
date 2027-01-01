@@ -36,6 +36,8 @@ test('Le guide cible les contrôles, suit le défilement et change avec la page'
   const tour = page.getByRole('dialog', { name: 'Tutoriel de cette page' });
   await expect(tour).toContainText('Ajouter un patient');
   await page.getByRole('button', { name: 'Suivant', exact: true }).click();
+  await expect(tour).toContainText('Importer une liste');
+  await page.getByRole('button', { name: 'Suivant', exact: true }).click();
   await expect(tour).toContainText('Nom (naissance / usage)');
   await page.locator('main').evaluate(element => { element.scrollTop += 150; });
   await expect(tour).toBeVisible();
