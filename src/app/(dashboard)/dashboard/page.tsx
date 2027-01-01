@@ -8,6 +8,7 @@ import { resolveWorkspace } from '@/lib/workspaces/resolver';
 import { getPracticeDashboardAction } from '@/app/actions/practice-dashboard.actions';
 import { getPracticeDayAction } from '@/app/actions/practice-day.actions';
 import { getFieldServiceDashboardMetrics } from '@/lib/services/field-service-operations.service';
+import { getMoneyToRecover } from '@/lib/services/money-to-recover.service';
 import ParamedicalPracticeDashboard from '@/components/dashboard/ParamedicalPracticeDashboard';
 import FieldServiceDashboard from '@/components/dashboard/FieldServiceDashboard';
 
@@ -35,15 +36,16 @@ async function loadDashboard() {
     return { kind: 'paramedical' as const, user, organization, workspace, data: await getPracticeDashboardAction() };
   }
 
-  const [dashboardStats, months, operationsMetrics] = await Promise.all([
+  const [dashboardStats, months, operationsMetrics, moneyToRecover] = await Promise.all([
     getProfessionalStatsAction(organizationId),
     // Graphique calculé en SQL (6 derniers mois) : plus de chargement de toutes les affaires.
     dashboardService.getWonDealsRevenueByMonth(organizationId),
     workspace.type === 'field_service'
       ? getFieldServiceDashboardMetrics(organizationId)
       : Promise.resolve(undefined),
+    workspace.type === 'field_service' ? getMoneyToRecover(organizationId) : Promise.resolve(undefined),
   ]);
-  return { kind: 'business' as const, organization, workspace, dashboardStats, months, operationsMetrics };
+  return { kind: 'business' as const, organization, workspace, dashboardStats, months, operationsMetrics, moneyToRecover };
 }
 
 export default async function DashboardPage() {
@@ -72,7 +74,7 @@ export default async function DashboardPage() {
     );
   }
 
-  const { organization, workspace, dashboardStats, months, operationsMetrics } = loaded;
+  const { organization, workspace, dashboardStats, months, operationsMetrics, moneyToRecover } = loaded;
   const stats = {
     clients: dashboardStats.clients,
     activeDeals: dashboardStats.activeDeals,
@@ -88,6 +90,7 @@ export default async function DashboardPage() {
         organization={organization}
         stats={stats}
         operationsMetrics={operationsMetrics}
+        moneyToRecover={moneyToRecover}
         chartData={months}
       />
     );

@@ -16,6 +16,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { FieldServiceWorkspaceConfig } from '@/lib/workspaces/types';
+import MoneyToRecoverCard from '@/components/dashboard/MoneyToRecoverCard';
+import type { MoneyToRecover } from '@/lib/services/money-to-recover.service';
 import DashboardChart from '@/components/crm/DashboardChart';
 
 interface FieldServiceDashboardProps {
@@ -43,6 +45,7 @@ interface FieldServiceDashboardProps {
     todayOperations: number;
     overdueOperations: number;
   };
+  moneyToRecover?: MoneyToRecover;
   chartData: { month: string; revenue: number }[];
 }
 
@@ -51,6 +54,7 @@ export default function FieldServiceDashboard({
   organization,
   stats,
   operationsMetrics,
+  moneyToRecover,
   chartData,
 }: FieldServiceDashboardProps) {
   const terminology = workspace.terminology;
@@ -101,6 +105,8 @@ export default function FieldServiceDashboard({
           </Link>
         </div>
       </div>
+
+      {moneyToRecover && <MoneyToRecoverCard data={moneyToRecover} />}
 
       {/* Operations Highlights (if available) */}
       {operationsMetrics && (
