@@ -1,5 +1,5 @@
 'use client';
-import { askConfirm } from '@/components/ui/ConfirmDialog';
+import { confirmTaskDeletion } from '@/components/crm/confirm-task-deletion';
 
 import * as taskActions from '@/app/actions/task.actions';
 import { useState } from 'react';
@@ -63,9 +63,10 @@ export default function TasksPageClient({ initialTasks, initialUsers }: { initia
   };
 
 
-  const handleDelete = async (id: string) => {
-    if (!await askConfirm("Êtes-vous sûr de vouloir supprimer cette tâche ?") || !user?.organizationId) return;
-    await taskActions.deleteAction(id, user.organizationId);
+  const handleDelete = async (task: TaskWithUser) => {
+    const choice = await confirmTaskDeletion(task);
+    if (!choice || !user?.organizationId) return;
+    await taskActions.deleteAction(task.id, user.organizationId, choice);
     loadData();
   };
 
@@ -195,7 +196,7 @@ export default function TasksPageClient({ initialTasks, initialUsers }: { initia
                   <Link href={`/agenda/taches/${task.id}/edit`} className="text-blue-600 hover:text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded p-1" aria-label={`Modifier ${task.title}`}>
                     <Edit className="h-5 w-5" />
                   </Link>
-                  <button onClick={() => handleDelete(task.id)} className="text-red-600 hover:text-red-900 focus:outline-none focus:ring-2 focus:ring-red-500 rounded p-1" aria-label={`Supprimer ${task.title}`}>
+                  <button onClick={() => handleDelete(task)} className="text-red-600 hover:text-red-900 focus:outline-none focus:ring-2 focus:ring-red-500 rounded p-1" aria-label={`Supprimer ${task.title}`}>
                     <Trash2 className="h-5 w-5" />
                   </button>
                 </CardFooter>
@@ -240,7 +241,7 @@ export default function TasksPageClient({ initialTasks, initialUsers }: { initia
                       <Link href={`/agenda/taches/${task.id}/edit`} className="text-blue-600 hover:text-blue-900 inline-flex items-center focus:outline-none focus:ring-2 focus:ring-blue-500 rounded p-1" aria-label={`Modifier ${task.title}`}>
                         <Edit className="h-4 w-4" />
                       </Link>
-                      <button onClick={() => handleDelete(task.id)} className="text-red-600 hover:text-red-900 inline-flex items-center focus:outline-none focus:ring-2 focus:ring-red-500 rounded p-1" aria-label={`Supprimer ${task.title}`}>
+                      <button onClick={() => handleDelete(task)} className="text-red-600 hover:text-red-900 inline-flex items-center focus:outline-none focus:ring-2 focus:ring-red-500 rounded p-1" aria-label={`Supprimer ${task.title}`}>
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </TableCell>

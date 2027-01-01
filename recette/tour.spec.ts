@@ -167,6 +167,63 @@ async function recordPayment(page: Page) {
   await page.locator('[data-testid="invoice-paid"]').waitFor({ timeout: 60_000 });
 }
 
+/** Mêmes réglages, trois largeurs : téléphone, tablette, ordinateur. */
+async function atThreeWidths(page: Page, universe: Universe, name: string) {
+  const initial = page.viewportSize();
+  for (const width of [375, 768, 1440]) {
+    await step(page, universe, `${name} (${width} px)`, async () => {
+      await page.setViewportSize({ width, height: 900 });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      if (overflow > 1) throw new Error(`Débordement horizontal de ${overflow} px`);
+    });
+  }
+  if (initial) await page.setViewportSize(initial);
+}
+
+async function importAndRepeat(page: Page, universe: Universe) {
+  const read = await step(page, universe, '13. Import : liste lue', async () => {
+    await page.goto('/clients/import');
+    await page.getByLabel('Ou par copier-coller').fill(`Société\tNom\tTéléphone\tVille\nImport ${run}\tDurand\t0600000001\tMetz\n\t\t0600000002\tNancy`);
+    await page.getByRole('button', { name: 'Continuer', exact: true }).click();
+    await page.getByTestId('import-summary').waitFor({ timeout: 20_000 });
+  });
+  if (read) {
+    await atThreeWidths(page, universe, '13. Import : colonnes');
+    await step(page, universe, '13. Import : résultat', async () => {
+      await page.getByTestId('import-submit').click();
+      await page.getByTestId('import-outcome').waitFor({ timeout: 30_000 });
+    });
+  }
+  const title = `Répété ${universe.key} ${run}`;
+  const filled = await step(page, universe, '14. Répétition : formulaire', async () => {
+    if (universe.key === 'artisan') {
+      await page.goto('/operations/nouveau');
+      await page.locator('[data-testid="client-select"]').selectOption({ index: 1 });
+      await page.locator('[data-testid="title-input"]').fill(title);
+      await page.locator('[data-testid="scheduled-start-input"]').fill(`${nextWeekday()}T09:00`);
+    } else {
+      await page.goto('/agenda/calendrier');
+      await page.getByRole('button', { name: '+ Nouveau rendez-vous' }).click();
+      await page.getByLabel('Objet *').fill(title);
+    }
+    await page.getByLabel('Répéter').selectOption('w1');
+    await page.getByLabel('Nombre de fois').fill('3');
+  });
+  if (!filled) return;
+  await atThreeWidths(page, universe, '14. Répétition : formulaire');
+  await step(page, universe, '14. Répétition : visible dans l’agenda', async () => {
+    if (universe.key === 'artisan') {
+      await page.locator('[data-testid="submit-operation-button"]').click();
+      await page.waitForURL(/\/operations$/, { timeout: 60_000 });
+      await page.goto('/agenda/calendrier');
+    } else {
+      await page.getByRole('button', { name: 'Ajouter', exact: true }).click();
+      await page.getByText('3 rendez-vous ajoutés').waitFor({ timeout: 30_000 });
+    }
+    await page.locator('main').getByText(title).first().waitFor({ timeout: 30_000 });
+  });
+}
+
 async function tourMenu(page: Page, universe: Universe) {
   await page.goto('/dashboard');
   await page.waitForSelector('nav a[href^="/"]', { timeout: 45_000 });
@@ -268,6 +325,18 @@ for (const universe of universes) {
       await page.getByRole('button', { name: /Enregistrer/ }).first().click();
       await page.getByText(/enregistr/i).first().waitFor({ timeout: 20_000 });
     });
+    if (!universe.health) await importAndRepeat(page, universe);
     await tourMenu(page, universe);
+  });
+}
+
+for (const [key, label] of [['naturopathe', 'Naturopathe'], ['sophrologue', 'Sophrologue'], ['reflexologue', 'Réflexologue'], ['estheticienne', 'Esthéticien']] as const) {
+  test(`nouveau métier du bien-être — ${label}`, async ({ page }) => {
+    const universe: Universe = { key, title: `Bien-être (${label})`, sectorLabel: 'Santé & Bien-être', professionLabel: label, health: true };
+    const created = await step(page, universe, '1. Création du compte', () => register(page, universe, `recette-${key}-${run}@monservice.invalid`, `Recette ${label}`));
+    if (!created) return;
+    await step(page, universe, '2. Tableau de bord', async () => { await page.goto('/dashboard'); });
+    await step(page, universe, '3. Nouveau client', () => createPatient(page));
+    await step(page, universe, '4. Réglages et types de séance', async () => { await page.goto('/parametres/cabinet'); });
   });
 }

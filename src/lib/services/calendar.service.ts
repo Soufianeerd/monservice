@@ -1,13 +1,14 @@
 import { db } from '../db/server';
-import { tasks, invoices, deals } from '../db/schema';
-import { eq, and, between, sql } from 'drizzle-orm';
+import { tasks, invoices, deals, fieldServiceWorkOrders } from '../db/schema';
+import { eq, and, between, ne, sql } from 'drizzle-orm';
 
-export type CalendarEventType = 'task' | 'invoice' | 'deal';
+export type CalendarEventType = 'task' | 'invoice' | 'deal' | 'operation';
 
 const COLORS: Record<CalendarEventType, { backgroundColor: string; borderColor: string }> = {
   task: { backgroundColor: '#4f46e5', borderColor: '#4338ca' },
   invoice: { backgroundColor: '#dc2626', borderColor: '#b91c1c' },
   deal: { backgroundColor: '#059669', borderColor: '#047857' },
+  operation: { backgroundColor: '#b45309', borderColor: '#92400e' },
 };
 
 /** Fenêtre chargée par défaut : de trois mois avant à douze mois après le mois courant
@@ -19,8 +20,8 @@ export function defaultCalendarWindow(now: Date = new Date()): { start: string; 
 }
 
 export const calendarService = {
-  /** Tâches, factures et affaires de la période en une seule requête (UNION ALL)
-   * au lieu de trois allers-retours successifs. */
+  /** Tâches, factures, affaires et interventions de la période en une seule requête
+   * (UNION ALL) au lieu d'allers-retours successifs. */
   async getEvents(organizationId: string, startDate: string, endDate: string) {
     const rows = await db.select({
       id: tasks.id,
@@ -50,6 +51,20 @@ export const calendarService = {
       }).from(deals).where(
         and(eq(deals.organizationId, organizationId), between(deals.expectedCloseDate, startDate, endDate)),
       ),
+    ).unionAll(
+      db.select({
+        id: fieldServiceWorkOrders.id,
+        title: sql<string>`${fieldServiceWorkOrders.title}`,
+        date: sql<string | null>`to_char(${fieldServiceWorkOrders.scheduledStart} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+        type: sql<CalendarEventType>`'operation'`,
+        status: sql<string | null>`${fieldServiceWorkOrders.status}`,
+      }).from(fieldServiceWorkOrders).where(
+        and(
+          eq(fieldServiceWorkOrders.organizationId, organizationId),
+          ne(fieldServiceWorkOrders.status, 'cancelled'),
+          between(fieldServiceWorkOrders.scheduledStart, new Date(startDate), new Date(endDate)),
+        ),
+      ),
     );
 
     return rows.map((evt) => ({
@@ -57,8 +72,10 @@ export const calendarService = {
       title: evt.title,
       start: evt.date,
       // Un rendez-vous (tâche avec une heure) s'affiche à son horaire.
-      allDay: !(evt.type === 'task' && /T\d{2}:\d{2}/.test(evt.date ?? '') && !/T00:00(:00(\.000)?)?Z?$/.test(evt.date ?? '')),
+      allDay: evt.type !== 'operation' && !(evt.type === 'task' && /T\d{2}:\d{2}/.test(evt.date ?? '') && !/T00:00(:00(\.000)?)?Z?$/.test(evt.date ?? '')),
       ...(COLORS[evt.type] ?? COLORS.task),
+      // Une intervention se replanifie depuis sa fiche, jamais en la faisant glisser.
+      ...(evt.type === 'operation' ? { editable: false } : {}),
       extendedProps: {
         type: evt.type,
         status: evt.status,

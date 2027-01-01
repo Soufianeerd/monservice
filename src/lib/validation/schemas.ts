@@ -1,20 +1,26 @@
 import { z } from 'zod';
 
 // Client Schema
+// Mêmes champs que le formulaire (`utils/validation`) : l'e-mail est facultatif.
+const optionalEmail = z.union([z.string().email("Email invalide"), z.literal('')]).optional();
 export const clientSchema = z.object({
-  type: z.enum(['individual', 'company']),
-  name: z.string().min(2, "Le nom doit contenir au moins 2 caractères"),
-  email: z.string().email("Email invalide"),
+  name: z.string().trim().min(1, "Le nom est requis"),
+  email: optionalEmail,
   phone: z.string().optional(),
   company: z.string().optional(),
   address: z.string().optional(),
   city: z.string().optional(),
-  postalCode: z.string().optional(),
+  zipCode: z.string().optional(),
   country: z.string().optional(),
-  siret: z.string().optional(),
-  vatNumber: z.string().optional(),
+  website: z.string().optional(),
+  industry: z.string().optional(),
+  customIndustry: z.string().optional(),
+  contactFirstName: z.string().optional(),
+  contactLastName: z.string().optional(),
+  contactEmail: optionalEmail,
+  contactPhone: z.string().optional(),
+  contactPosition: z.string().optional(),
   notes: z.string().optional(),
-  status: z.enum(['lead', 'active', 'inactive']).default('lead'),
   organizationId: z.string().min(1, "Organization ID requis")
 });
 

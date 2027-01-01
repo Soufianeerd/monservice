@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { decodeText, guessMapping, missingFields, parseBirthDate, parseDelimited, parsePhone, parseSex, patientKey, readPatients, toCsv } from '@/lib/patients/import';
-import { readXlsx } from '@/lib/patients/import-xlsx';
+import { readXlsx } from '@/lib/import/xlsx';
 
 const today = new Date('2026-12-31T10:00:00Z');
 

@@ -15,6 +15,8 @@ import * as invoiceActions from '@/app/actions/invoice.actions';
 import { handleError } from '@/lib/utils/error-handler';
 import { useRouter } from 'next/navigation';
 import { toast } from 'react-hot-toast';
+import RepeatFields from '@/components/scheduling/RepeatFields';
+import { NO_REPEAT, repeatCount, repeatSlots, type RepeatChoice } from '@/lib/scheduling/repeat';
 import type { DateClickArg } from '@fullcalendar/interaction';
 
 type LoadedRange = { start: string; end: string };
@@ -24,11 +26,13 @@ export default function CalendarView({ initialEvents = [], initialRange }: { ini
   const router = useRouter();
   // Nouveau rendez-vous : enregistré comme une tâche datée (heure comprise).
   const [draft, setDraft] = useState<{ title: string; date: string; time: string } | null>(null);
+  const [repeat, setRepeat] = useState<RepeatChoice>(NO_REPEAT);
   const [saving, setSaving] = useState(false);
 
   const openDraft = (date?: Date, allDay = true) => {
     const base = date ?? new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
+    setRepeat(NO_REPEAT);
     setDraft({
       title: '',
       date: `${base.getFullYear()}-${pad(base.getMonth() + 1)}-${pad(base.getDate())}`,
@@ -41,20 +45,25 @@ export default function CalendarView({ initialEvents = [], initialRange }: { ini
     if (!draft || !draft.title.trim()) return;
     setSaving(true);
     try {
-      const start = new Date(`${draft.date}T${draft.time || '09:00'}`);
-      const task = await taskActions.createAction({
-        title: draft.title.trim(),
-        description: 'Rendez-vous',
-        status: 'todo',
-        priority: 'medium',
-        dueDate: start.toISOString(),
-      });
-      setEvents((previous) => [...previous, {
-        id: `task_${task.id}`, title: task.title, start: start.toISOString(), allDay: false,
+      const title = draft.title.trim();
+      const start = `${draft.date}T${draft.time || '09:00'}`;
+      const count = repeatCount(repeat);
+      let created;
+      if (repeat.rhythm && count) {
+        const result = await taskActions.createSeriesAction({ title, starts: repeatSlots(start, null, repeat.rhythm, count).map((slot) => slot.start) });
+        if (!result.ok) { toast.error(result.error); return; }
+        created = result.tasks;
+      } else {
+        created = [await taskActions.createAction({
+          title, description: 'Rendez-vous', status: 'todo', priority: 'medium', dueDate: new Date(start).toISOString(),
+        })];
+      }
+      setEvents((previous) => [...previous, ...created.map((task) => ({
+        id: `task_${task.id}`, title: task.title, start: task.dueDate, allDay: false,
         backgroundColor: '#4f46e5', borderColor: '#4338ca',
         extendedProps: { type: 'task', status: 'todo', originalId: task.id },
-      }]);
-      toast.success('Rendez-vous ajouté');
+      }))]);
+      toast.success(created.length > 1 ? `${created.length} rendez-vous ajoutés` : 'Rendez-vous ajouté');
       setDraft(null);
     } catch (error) {
       handleError(error, 'Impossible d’ajouter le rendez-vous');
@@ -134,13 +143,14 @@ export default function CalendarView({ initialEvents = [], initialRange }: { ini
     const { type, originalId } = info.event.extendedProps;
     if (type === 'invoice') router.push(`/facturation/factures/${originalId}`);
     else if (type === 'deal') router.push(`/deals/${originalId}`);
-    else router.push('/agenda/taches');
+    else if (type === 'operation') router.push(`/operations/${originalId}`);
+    else router.push(`/agenda/taches/${originalId}`);
   };
 
 
 
   return (
-    <div data-guide-title="Le calendrier des échéances" data-guide-text="Ce calendrier affiche les échéances des tâches et des factures, ainsi que les dates prévues de clôture des opportunités. Cliquez sur un jour ou sur « Nouveau rendez-vous » pour en ajouter un ; cliquez sur un événement pour ouvrir sa fiche. Les rendez-vous et tâches se déplacent par glisser-déposer ; les interventions BTP se planifient dans Opérations." className="bg-white p-6 rounded-lg shadow border border-gray-200">
+    <div data-guide-title="Le calendrier des échéances" data-guide-text="Ce calendrier affiche vos rendez-vous et tâches, vos interventions, les échéances des factures et les dates prévues de clôture des opportunités. Cliquez sur un jour ou sur « Nouveau rendez-vous » pour en ajouter un ; cliquez sur un événement pour ouvrir sa fiche. Les rendez-vous et tâches se déplacent par glisser-déposer ; les interventions BTP se planifient dans Opérations." className="bg-white p-6 rounded-lg shadow border border-gray-200">
       <div className="mb-4 flex justify-end">
         <button type="button" onClick={() => openDraft()} className="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
           + Nouveau rendez-vous
@@ -160,6 +170,10 @@ export default function CalendarView({ initialEvents = [], initialRange }: { ini
           <div>
             <label htmlFor="appointment-time" className="block text-xs font-medium text-gray-700">Heure</label>
             <input id="appointment-time" type="time" value={draft.time} onChange={(e) => setDraft({ ...draft, time: e.target.value })} className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div className="sm:order-last sm:col-span-4">
+            <RepeatFields id="appointment-repeat" value={repeat} onChange={setRepeat} firstDate={draft.date} labelClassName="block text-xs font-medium text-gray-700"
+              inputClassName="mt-1 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500" />
           </div>
           <div className="flex gap-2">
             <button type="submit" disabled={saving} className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60">{saving ? 'Ajout…' : 'Ajouter'}</button>

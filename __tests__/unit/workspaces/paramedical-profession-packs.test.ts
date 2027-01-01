@@ -20,11 +20,11 @@ import {
 import { WORKSPACE_CAPABILITY_CODES } from '@/lib/workspaces/types';
 
 describe('Paramedical Profession Packs Registry', () => {
-  it('contains exactly the 11 canonical profession codes', () => {
+  it('contains exactly the 15 canonical profession codes', () => {
     const keys = Object.keys(PARAMEDICAL_PROFESSION_PACKS).sort();
     const expected = [...PARAMEDICAL_PROFESSION_CODES].sort();
     expect(keys).toEqual(expected);
-    expect(keys).toHaveLength(11);
+    expect(keys).toHaveLength(15);
   });
 
   it('every pack matches its canonical profession code and has required fields', () => {
@@ -113,13 +113,13 @@ describe('Workspace Resolver with Profession Packs', () => {
   });
 });
 
-describe('Total Presets Aggregations Across 11 Packs', () => {
-  it('has exactly 32 total measurement presets across all 11 packs', () => {
+describe('Total Presets Aggregations Across 15 Packs', () => {
+  it('has exactly 36 total measurement presets across all 15 packs', () => {
     const totalMeasurements = PARAMEDICAL_PROFESSION_CODES.reduce((acc, code) => {
       return acc + PARAMEDICAL_PROFESSION_PACKS[code].measurementPresets.length;
     }, 0);
 
-    expect(totalMeasurements).toBe(32);
+    expect(totalMeasurements).toBe(36);
   });
 });
 

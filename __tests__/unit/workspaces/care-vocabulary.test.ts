@@ -9,8 +9,8 @@ describe('Vocabulaire santé et bien-être', () => {
     expect(adaptCareText('Ajouter un patient', 'patient')).toBe('Ajouter un patient');
   });
 
-  it('parle de « client » et d’« activité » pour le coach, le nutritionniste et le massage', () => {
-    for (const profession of ['sport_coach', 'nutritionist', 'wellness_massage']) {
+  it('parle de « client » et d’« activité » pour le coach, le nutritionniste et tous les métiers du bien-être', () => {
+    for (const profession of ['sport_coach', 'nutritionist', 'wellness_massage', 'naturopath', 'sophrologist', 'reflexologist', 'beautician']) {
       const workspace = resolveWorkspace({ sector: 'health', profession });
       expect(vocabularyFromCustomerTerm(workspace.terminology.customerSingular)).toBe('client');
     }

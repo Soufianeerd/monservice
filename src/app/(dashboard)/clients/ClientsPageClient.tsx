@@ -83,17 +83,22 @@ export default function ClientsPageClient({ initialClients }: { initialClients: 
 
   return (
     <div className="p-8 max-w-7xl mx-auto space-y-8">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-wrap justify-between items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Clients</h1>
           <p className="mt-2 text-sm text-gray-500">
             Gérez vos clients. Seuls les clients de votre organisation sont affichés.
           </p>
         </div>
-        <Link href="/clients/new" data-tour="create-client-btn" className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
-          <Plus className="h-4 w-4 mr-2" />
-          Ajouter un client
-        </Link>
+        <div className="flex flex-wrap gap-3">
+          <Link href="/clients/import" className="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-800 shadow-sm hover:bg-gray-50">
+            Importer une liste
+          </Link>
+          <Link href="/clients/new" data-tour="create-client-btn" className="inline-flex items-center px-4 py-2 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700">
+            <Plus className="h-4 w-4 mr-2" />
+            Ajouter un client
+          </Link>
+        </div>
       </div>
 
       <div className="mb-4">

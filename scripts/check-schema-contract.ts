@@ -179,6 +179,10 @@ async function verifyContract() {
       'sport_coach',
       'nutritionist',
       'wellness_massage',
+      'naturopath',
+      'sophrologist',
+      'reflexologist',
+      'beautician',
       'field_services',
       'mason',
       'plumber',
@@ -220,7 +224,11 @@ async function verifyContract() {
       'psychologist',
       'sport_coach',
       'nutritionist',
-      'wellness_massage'
+      'wellness_massage',
+      'naturopath',
+      'sophrologist',
+      'reflexologist',
+      'beautician'
     ];
     for (const el of expectedElements) {
       if (!def.includes(el.replace(/\s+/g, ''))) {

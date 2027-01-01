@@ -20,8 +20,13 @@ import {
 import type { FieldServiceWorkspaceConfig } from '@/lib/workspaces/types';
 import {
   createFieldServiceWorkOrderAction,
+  createFieldServiceWorkOrderSeriesAction,
   createFieldServiceSiteAction,
 } from '@/app/actions/field-service-operations.actions';
+
+import { toast } from 'react-hot-toast';
+import RepeatFields from '@/components/scheduling/RepeatFields';
+import { NO_REPEAT, repeatCount, repeatSlots, type RepeatChoice } from '@/lib/scheduling/repeat';
 
 interface ClientItem {
   id: string;
@@ -60,6 +65,7 @@ export default function NewOperationForm({
   const [priority, setPriority] = useState<string>('medium');
   const [scheduledStart, setScheduledStart] = useState('');
   const [scheduledEnd, setScheduledEnd] = useState('');
+  const [repeat, setRepeat] = useState<RepeatChoice>(NO_REPEAT);
 
   // New Site Modal State
   const [sites, setSites] = useState<SiteItem[]>(initialSites);
@@ -136,9 +142,15 @@ export default function NewOperationForm({
       return;
     }
 
+    const count = repeatCount(repeat);
+    if (repeat.rhythm && (!scheduledStart || !count)) {
+      setError(scheduledStart ? 'Indiquez un nombre de fois entre 2 et 40.' : 'Choisissez la date de début pour répéter l’intervention.');
+      return;
+    }
+
     startTransition(async () => {
       try {
-        const order = await createFieldServiceWorkOrderAction({
+        const input = {
           clientId,
           siteId: siteId || null,
           title: title.trim(),
@@ -147,7 +159,16 @@ export default function NewOperationForm({
           priority: priority as 'low' | 'medium' | 'high' | 'urgent',
           scheduledStart: scheduledStart ? new Date(scheduledStart).toISOString() : null,
           scheduledEnd: scheduledEnd ? new Date(scheduledEnd).toISOString() : null,
-        });
+        };
+        if (repeat.rhythm && count) {
+          const result = await createFieldServiceWorkOrderSeriesAction(input, repeatSlots(scheduledStart, scheduledEnd || null, repeat.rhythm, count));
+          if (!result.ok) { setError(result.error); return; }
+          announceGuideSaved('Les interventions sont enregistrées.');
+          toast.success(`${result.count} interventions planifiées`);
+          router.push('/operations');
+          return;
+        }
+        const order = await createFieldServiceWorkOrderAction(input);
 
         announceGuideSaved('L’intervention est enregistrée.');
         router.push(`/operations/${order.id}`);
@@ -345,6 +366,10 @@ export default function NewOperationForm({
               />
             </div>
           </div>
+
+          <RepeatFields id="operation-repeat" value={repeat} onChange={setRepeat} firstDate={scheduledStart.slice(0, 10)}
+            labelClassName="block text-xs font-semibold uppercase tracking-wider text-gray-700 mb-2"
+            inputClassName="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500" />
 
           {/* Description */}
           <div>

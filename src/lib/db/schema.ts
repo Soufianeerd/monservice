@@ -137,7 +137,7 @@ export const organizations = sqliteTable('organizations', {
   updatedAt: text('updated_at').notNull(),
 }, (t) => [
   check('organizations_sector_profession_check', sql`(
-    (${t.sector} = 'health' AND ${t.profession} IN ('physiotherapist', 'osteopath', 'speech_therapist', 'podiatrist', 'occupational_therapist', 'psychomotor_therapist', 'dietitian', 'psychologist', 'sport_coach', 'nutritionist', 'wellness_massage'))
+    (${t.sector} = 'health' AND ${t.profession} IN ('physiotherapist', 'osteopath', 'speech_therapist', 'podiatrist', 'occupational_therapist', 'psychomotor_therapist', 'dietitian', 'psychologist', 'sport_coach', 'nutritionist', 'wellness_massage', 'naturopath', 'sophrologist', 'reflexologist', 'beautician'))
     OR
     (${t.sector} IN ('field_services', 'artisan') AND ${t.profession} IN (
       'mason', 'plumber', 'electrician', 'heating_technician', 'hvac_technician',
@@ -523,10 +523,13 @@ export const tasks = sqliteTable('tasks', {
   status: text('status').notNull(), // 'pending' | 'in_progress' | 'completed' | 'cancelled'
   priority: text('priority').default('medium'), // 'low' | 'medium' | 'high'
   assignedTo: text('assigned_to'),
+  // Rendez-vous répétés (0031) : même identifiant pour toute la série.
+  seriesId: text('series_id'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 }, (t) => [
-  index('tasks_organization_id_idx').on(t.organizationId)
+  index('tasks_organization_id_idx').on(t.organizationId),
+  index('tasks_series_idx').on(t.organizationId, t.seriesId).where(sql`series_id IS NOT NULL`),
 ]);
 
 // Requests (Marketplace)
@@ -809,7 +812,7 @@ export const practicePractitioners = sqliteTable('practice_practitioners', {
   index('practice_practitioners_organization_id_idx').on(t.organizationId),
   uniqueIndex('practice_practitioners_org_id_unique').on(t.id, t.organizationId),
   uniqueIndex('practice_practitioners_org_user_unique').on(t.organizationId, t.userId),
-  check('practice_practitioners_profession_check', sql`${t.profession} IN ('physiotherapist', 'osteopath', 'speech_therapist', 'podiatrist', 'occupational_therapist', 'psychomotor_therapist', 'dietitian', 'psychologist', 'sport_coach', 'nutritionist', 'wellness_massage')`),
+  check('practice_practitioners_profession_check', sql`${t.profession} IN ('physiotherapist', 'osteopath', 'speech_therapist', 'podiatrist', 'occupational_therapist', 'psychomotor_therapist', 'dietitian', 'psychologist', 'sport_coach', 'nutritionist', 'wellness_massage', 'naturopath', 'sophrologist', 'reflexologist', 'beautician')`),
   foreignKey({
     columns: [t.userId, t.organizationId],
     foreignColumns: [users.id, users.organizationId],
@@ -1719,6 +1722,8 @@ export const fieldServiceWorkOrders = sqliteTable('field_service_work_orders', {
   actualEnd: timestamp('actual_end', { withTimezone: true }),
   cancellationReasonCode: text('cancellation_reason_code'),
   cancellationNotes: text('cancellation_notes'),
+  // Interventions répétées (0031) : même identifiant pour toute la série.
+  seriesId: text('series_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -1730,6 +1735,7 @@ export const fieldServiceWorkOrders = sqliteTable('field_service_work_orders', {
   index('field_service_work_orders_org_client_idx').on(t.organizationId, t.clientId),
   index('field_service_work_orders_org_site_idx').on(t.organizationId, t.siteId),
   index('field_service_work_orders_org_source_quote_idx').on(t.organizationId, t.sourceQuoteId),
+  index('field_service_work_orders_series_idx').on(t.organizationId, t.seriesId, t.scheduledStart).where(sql`series_id IS NOT NULL`),
   index('field_service_work_orders_org_priority_idx').on(t.organizationId, t.priority),
   check('field_service_work_orders_reference_check', sql`char_length(trim(${t.reference})) >= 1 AND char_length(trim(${t.reference})) <= 64`),
   check('field_service_work_orders_title_check', sql`char_length(trim(${t.title})) >= 1 AND char_length(trim(${t.title})) <= 200`),

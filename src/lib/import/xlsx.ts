@@ -1,4 +1,4 @@
-import { cleanRows, MAX_IMPORT_ROWS } from './import';
+import { cleanRows, MAX_IMPORT_ROWS } from './table';
 
 /** Texte d'un élément, sans les annotations phonétiques. */
 function textOf(element: Element): string {

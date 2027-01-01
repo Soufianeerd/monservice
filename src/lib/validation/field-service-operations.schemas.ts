@@ -158,6 +158,8 @@ export const transitionFieldServiceWorkOrderSchema = z.object({
   toStatus: z.enum(WORK_ORDER_STATUSES),
   cancellationReasonCode: z.enum(WORK_ORDER_CANCELLATION_REASONS).nullable().optional(),
   cancellationNotes: z.string().trim().max(1000).nullable().optional(),
+  /** Annule aussi les interventions suivantes de la série. */
+  following: z.boolean().optional(),
 }).strict().superRefine((val, ctx) => {
   if (val.toStatus === 'cancelled' && !val.cancellationReasonCode) {
     ctx.addIssue({

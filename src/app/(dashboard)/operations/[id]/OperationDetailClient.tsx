@@ -92,6 +92,7 @@ interface OperationDetail {
   actualEnd: string | null;
   cancellationReasonCode: string | null;
   cancellationNotes: string | null;
+  seriesId: string | null;
   createdAt: string;
   updatedAt: string;
   clientName: string | null;
@@ -156,6 +157,7 @@ export default function OperationDetailClient({
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [cancellationReason, setCancellationReason] = useState<string>('customer_request');
   const [cancellationNotes, setCancellationNotes] = useState('');
+  const [cancelFollowing, setCancelFollowing] = useState(false);
 
   // Assign Worker Modal
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -214,6 +216,7 @@ export default function OperationDetailClient({
           toStatus: 'cancelled',
           cancellationReasonCode: cancellationReason as 'customer_request' | 'unavailable' | 'duplicate' | 'quote_not_accepted' | 'scheduling_issue' | 'technical_impossibility' | 'other',
           cancellationNotes: cancellationNotes || null,
+          ...(operation.seriesId && cancelFollowing ? { following: true } : {}),
         });
         const actualEndStr = updated.actualEnd
           ? (typeof updated.actualEnd === 'string' ? updated.actualEnd : updated.actualEnd.toISOString())
@@ -973,6 +976,13 @@ export default function OperationDetailClient({
                   className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-primary-500"
                 />
               </div>
+
+              {operation.seriesId && (
+                <label className="flex min-h-11 items-center gap-2 text-sm text-gray-900">
+                  <input type="checkbox" checked={cancelFollowing} onChange={(e) => setCancelFollowing(e.target.checked)} className="h-5 w-5 rounded" />
+                  Annuler aussi les suivantes de la série
+                </label>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
                 <button

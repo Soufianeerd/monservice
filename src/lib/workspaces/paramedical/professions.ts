@@ -10,6 +10,10 @@ export const PARAMEDICAL_PROFESSION_CODES = [
   'sport_coach',
   'nutritionist',
   'wellness_massage',
+  'naturopath',
+  'sophrologist',
+  'reflexologist',
+  'beautician',
 ] as const;
 
 export type ParamedicalProfessionCode = typeof PARAMEDICAL_PROFESSION_CODES[number];
@@ -68,6 +72,23 @@ export const PARAMEDICAL_PROFESSIONS = {
     code: 'wellness_massage',
     label: 'Praticien en massage bien-être',
     shortLabel: 'Massage bien-être',
+  },
+  naturopath: {
+    code: 'naturopath',
+    label: 'Naturopathe',
+  },
+  sophrologist: {
+    code: 'sophrologist',
+    label: 'Sophrologue',
+  },
+  reflexologist: {
+    code: 'reflexologist',
+    label: 'Réflexologue',
+  },
+  beautician: {
+    code: 'beautician',
+    label: 'Esthéticien·ne',
+    shortLabel: 'Esthétique',
   },
 } as const satisfies Record<ParamedicalProfessionCode, ParamedicalProfession>;
 

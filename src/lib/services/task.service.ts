@@ -2,7 +2,7 @@ import { taskUpdateSchema } from '@/lib/validation/core-update.schemas';
 import { requireCoreUpdateActor, requireCoreRelation } from './core-update-authorization';
 import { db } from '../db/server';
 import { tasks } from '../db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, gte, ne, or } from 'drizzle-orm';
 import { generateId } from '../utils/id-generator';
 import { Task } from '../data/interfaces';
 import type { TaskEntityType, TaskPriority, TaskStatus } from '../data/interfaces/task.interface';
@@ -74,6 +74,22 @@ export const taskService = {
     return this.findById(newTask.id, data.organizationId) as Promise<Task>;
   },
 
+  /** Rendez-vous répété : une tâche datée par date, reliées par `seriesId`. */
+  async createSeries(organizationId: string, title: string, starts: readonly string[], userId: string): Promise<Task[]> {
+    const user = await userService.getUserProfile(userId);
+    if (!user || user.organizationId !== organizationId) {
+      throw new AppError('Unauthorized access to this organization', 403, 'UNAUTHORIZED');
+    }
+    const now = new Date().toISOString();
+    const seriesId = generateId();
+    const rows = starts.map((start) => {
+      const validated = taskSchema.parse({ title, description: 'Rendez-vous', dueDate: new Date(start).toISOString(), organizationId });
+      return { id: generateId(), ...validated, seriesId, createdAt: now, updatedAt: now };
+    });
+    await db.insert(tasks).values(rows);
+    return rows.map((row) => ({ ...row, description: 'Rendez-vous', dueDate: row.dueDate ?? '', entityType: undefined }));
+  },
+
   async update(id: string, organizationId: string, data: Partial<Task>, userId: string): Promise<Task | null> {
     const user = await userService.getUserProfile(userId);
     if (!user || user.organizationId !== organizationId) {
@@ -101,11 +117,16 @@ export const taskService = {
     return this.update(id, organizationId, { status: 'completed' }, userId);
   },
 
-  async delete(id: string, organizationId: string, userId: string): Promise<void> {
+  /** `following` : supprime aussi les rendez-vous suivants de la série, sauf ceux déjà terminés. */
+  async delete(id: string, organizationId: string, userId: string, following = false): Promise<void> {
     const user = await userService.getUserProfile(userId);
     if (!user || user.organizationId !== organizationId) {
       throw new AppError('Unauthorized access to this organization', 403, 'UNAUTHORIZED');
     }
-    await db.delete(tasks).where(and(eq(tasks.id, id), eq(tasks.organizationId, organizationId)));
+    const task = following ? await this.findById(id, organizationId) : null;
+    const target = task?.seriesId && task.dueDate
+      ? or(eq(tasks.id, id), and(eq(tasks.seriesId, task.seriesId), gte(tasks.dueDate, task.dueDate), ne(tasks.status, 'completed')))
+      : eq(tasks.id, id);
+    await db.delete(tasks).where(and(target, eq(tasks.organizationId, organizationId)));
   },
 };
