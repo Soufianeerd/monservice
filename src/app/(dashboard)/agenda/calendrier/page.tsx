@@ -61,11 +61,6 @@ export default async function CalendarPage() {
   return (
     <div className="space-y-6">
       <div className="mt-6 space-y-4">
-        {initialEvents.length === 0 && (
-          <div className="p-4 text-center text-sm text-gray-500 bg-white rounded-lg shadow border border-gray-200">
-            Aucun événement sur les prochains mois.
-          </div>
-        )}
         <CalendarView initialEvents={initialEvents} initialRange={range} />
       </div>
     </div>

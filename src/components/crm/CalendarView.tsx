@@ -151,6 +151,7 @@ export default function CalendarView({ initialEvents = [], initialRange }: { ini
 
   return (
     <div data-guide-title="Le calendrier des échéances" data-guide-text="Ce calendrier affiche vos rendez-vous et tâches, vos interventions, les échéances des factures et les dates prévues de clôture des opportunités. Cliquez sur un jour ou sur « Nouveau rendez-vous » pour en ajouter un ; cliquez sur un événement pour ouvrir sa fiche. Les rendez-vous et tâches se déplacent par glisser-déposer ; les interventions BTP se planifient dans Opérations." className="bg-white p-6 rounded-lg shadow border border-gray-200">
+      {events.length === 0 && <p className="mb-4 text-center text-sm text-gray-600">Aucun événement sur les prochains mois.</p>}
       <div className="mb-4 flex justify-end">
         <button type="button" onClick={() => openDraft()} className="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2">
           + Nouveau rendez-vous

@@ -87,8 +87,8 @@ export const PARAMEDICAL_PROFESSIONS = {
   },
   beautician: {
     code: 'beautician',
-    label: 'Esthéticien·ne',
-    shortLabel: 'Esthétique',
+    label: 'Esthéticienne / Esthéticien',
+    shortLabel: 'Esthéticienne',
   },
 } as const satisfies Record<ParamedicalProfessionCode, ParamedicalProfession>;
 

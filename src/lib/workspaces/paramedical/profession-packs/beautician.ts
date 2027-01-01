@@ -2,8 +2,8 @@ import type { ParamedicalProfessionPack } from './types';
 
 export const BEAUTICIAN_PACK: ParamedicalProfessionPack = {
   profession: 'beautician',
-  label: 'Esthéticien·ne',
-  shortLabel: 'Esthétique',
+  label: 'Esthéticienne / Esthéticien',
+  shortLabel: 'Esthéticienne',
   clinicalHeaderTitle: 'Fiche beauté',
   terminology: {
     customerSingular: 'Client',

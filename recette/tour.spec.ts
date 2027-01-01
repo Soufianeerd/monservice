@@ -173,6 +173,7 @@ async function atThreeWidths(page: Page, universe: Universe, name: string) {
   for (const width of [375, 768, 1440]) {
     await step(page, universe, `${name} (${width} px)`, async () => {
       await page.setViewportSize({ width, height: 900 });
+      await page.waitForTimeout(700); // Fin de l’animation du menu.
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       if (overflow > 1) throw new Error(`Débordement horizontal de ${overflow} px`);
     });

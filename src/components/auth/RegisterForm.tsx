@@ -490,7 +490,7 @@ export default function RegisterForm({ clientRegistrationOpen = false }: { clien
             {/* Sub-selector for Health professions */}
             {formData.sector === 'health' && (
               <div className="mt-6 animate-in fade-in slide-in-from-top-2 duration-300">
-                <label className="block text-sm font-medium text-gray-700 mb-3">Votre profession paramédicale *</label>
+                <label className="block text-sm font-medium text-gray-700 mb-3">Votre métier *</label>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {PARAMEDICAL_PROFESSION_CODES.map((code) => {
                     const prof: ParamedicalProfession = PARAMEDICAL_PROFESSIONS[code];

@@ -35,6 +35,7 @@ it('enregistre toute la série et l’affiche aussitôt', async () => {
   await waitFor(() => expect(mocks.success).toHaveBeenCalledWith('3 rendez-vous ajoutés'));
   expect(mocks.createSeriesAction.mock.calls[0][0].starts).toHaveLength(3);
   expect(mocks.createAction).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Aucun événement/)).toBeNull();
   expect((mocks.calendar.mock.lastCall![0] as { events: unknown[] }).events).toHaveLength(3);
 });
 
